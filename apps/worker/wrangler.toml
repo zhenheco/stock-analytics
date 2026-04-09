@@ -9,7 +9,7 @@ enabled = true
 [[d1_databases]]
 binding = "DB"
 database_name = "stock-analytics"
-database_id = "PLACEHOLDER_FILL_AFTER_d1_create"
+database_id = "f50bffcf-bf70-45ce-a2d5-5c5b0448ebe1"
 migrations_dir = "migrations"
 
 [triggers]
