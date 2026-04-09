@@ -1,0 +1,19 @@
+name = "stock-analytics"
+main = "src/index.ts"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "stock-analytics"
+database_id = "PLACEHOLDER_FILL_AFTER_d1_create"
+migrations_dir = "migrations"
+
+[triggers]
+crons = [
+  "0 22 * * *",
+  "35 5 * * 1-5"
+]
