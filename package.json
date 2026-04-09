@@ -1,0 +1,11 @@
+{
+  "name": "stock-analytics",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@9.12.0",
+  "scripts": {
+    "dev": "pnpm --filter worker dev",
+    "test": "pnpm -r test",
+    "deploy": "pnpm --filter worker deploy"
+  }
+}
