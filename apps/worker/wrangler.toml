@@ -21,7 +21,7 @@ crons = [
   "0 6 * * 1-5",
   "35 6 * * 1-5",
   "40 6 * * 1-5",
-  "0 12 * * 0"
+  "0 12 * * SUN"
 ]
 # 22:00 UTC = 06:00 TPE — morning data fetch
 # 00:00 UTC = 08:00 TPE — signal engine + candidate filter
