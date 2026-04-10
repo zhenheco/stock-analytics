@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { approveWeightProposals, rejectWeightProposals } from '../review/approval';
 
 function hexToBuffer(hex: string): ArrayBuffer {
   const bytes = new Uint8Array(hex.length / 2);
@@ -79,6 +80,19 @@ async function processButtonClick(
       )
       .bind(recId, null, 'reject')
       .run();
+    return;
+  }
+
+  // Weight review approval/rejection
+  if (customId === 'approve_weights_all') {
+    const count = await approveWeightProposals(db);
+    console.log(`[weight-review] approved ${count} proposals`);
+    return;
+  }
+
+  if (customId === 'reject_weights_all') {
+    const count = await rejectWeightProposals(db);
+    console.log(`[weight-review] rejected ${count} proposals`);
     return;
   }
 }
