@@ -14,7 +14,7 @@ export default defineWorkersConfig({
             FINMIND_TOKEN: 'test-finmind-token',
             FINNHUB_KEY: 'test-finnhub-key',
             ALPHAVANTAGE_KEY: 'test-alphavantage-key',
-            ANTHROPIC_API_KEY: 'test-anthropic-key',
+            DEEPSEEK_API_KEY: 'test-deepseek-key',
             DISCORD_BOT_TOKEN: 'test-discord-bot-token',
             DISCORD_WEBHOOK_URL: 'https://discord.com/api/webhooks/test/token',
             DISCORD_PUBLIC_KEY: 'test-discord-public-key',

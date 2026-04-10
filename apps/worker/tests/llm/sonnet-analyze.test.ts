@@ -27,12 +27,11 @@ const MOCK_ANALYSIS: AnalysisResult = {
   risks: ['美中關係惡化', '全球半導體需求反轉'],
 };
 
-function mockAnthropicResponse(result: AnalysisResult): Response {
+function mockDeepSeekResponse(result: AnalysisResult): Response {
   return new Response(
     JSON.stringify({
-      content: [{ type: 'text', text: JSON.stringify(result) }],
-      model: 'claude-sonnet-4-6-20250514',
-      stop_reason: 'end_turn',
+      choices: [{ message: { content: JSON.stringify(result) } }],
+      model: 'deepseek-chat',
     }),
     { status: 200, headers: { 'content-type': 'application/json' } },
   );
@@ -130,19 +129,19 @@ describe('runSonnetAnalysis', () => {
 
   beforeEach(() => {
     originalFetch = globalThis.fetch;
-    (env as unknown as { ANTHROPIC_API_KEY: string }).ANTHROPIC_API_KEY = 'test-api-key';
+    (env as unknown as { DEEPSEEK_API_KEY: string }).DEEPSEEK_API_KEY = 'test-api-key';
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
   });
 
-  it('calls Anthropic API with correct model and returns parsed result', async () => {
+  it('calls DeepSeek API with correct model and returns parsed result', async () => {
     let capturedBody = '';
 
     globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
       capturedBody = (init?.body as string) ?? '';
-      return mockAnthropicResponse(MOCK_ANALYSIS);
+      return mockDeepSeekResponse(MOCK_ANALYSIS);
     };
 
     const result = await runSonnetAnalysis(
@@ -160,7 +159,7 @@ describe('runSonnetAnalysis', () => {
     );
 
     const body = JSON.parse(capturedBody) as { model: string };
-    expect(body.model).toBe('claude-sonnet-4-6-20250514');
+    expect(body.model).toBe('deepseek-chat');
     expect(result.action).toBe('buy');
     expect(result.star_rating).toBe(4);
     expect(result.stop_loss).toBe(770);
@@ -173,7 +172,7 @@ describe('runSonnetAnalysis', () => {
       stop_loss: 700, // too low
     };
 
-    globalThis.fetch = async () => mockAnthropicResponse(badResult);
+    globalThis.fetch = async () => mockDeepSeekResponse(badResult);
 
     const result = await runSonnetAnalysis(
       env,
@@ -187,7 +186,7 @@ describe('runSonnetAnalysis', () => {
     expect(result.stop_loss).toBe(760);
   });
 
-  it('throws on Anthropic API error', async () => {
+  it('throws on DeepSeek API error', async () => {
     globalThis.fetch = async () =>
       new Response('server error', { status: 500 });
 
@@ -199,6 +198,6 @@ describe('runSonnetAnalysis', () => {
         '', '', { mentions_24h: 0, mentions_7d_avg: 0, sentiment: 0 },
         MOCK_CLEANSE, [], 0, [],
       ),
-    ).rejects.toThrow('Anthropic API error 500');
+    ).rejects.toThrow('DeepSeek API error 500');
   });
 });

@@ -105,35 +105,39 @@ export async function runSonnetAnalysis(
     similarCases,
   );
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
+  const res = await fetch('https://api.deepseek.com/chat/completions', {
     method: 'POST',
     headers: {
-      'x-api-key': env.ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
+      Authorization: `Bearer ${env.DEEPSEEK_API_KEY}`,
       'content-type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'claude-sonnet-4-6-20250514',
+      model: 'deepseek-chat',
       max_tokens: 2048,
-      messages: [{ role: 'user', content: prompt }],
+      temperature: 0.3,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: '你是專業台股分析師。請只輸出 JSON，不要 markdown。' },
+        { role: 'user', content: prompt },
+      ],
     }),
   });
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Anthropic API error ${res.status}: ${text}`);
+    throw new Error(`DeepSeek API error ${res.status}: ${text}`);
   }
 
   const apiResponse = (await res.json()) as {
-    content: Array<{ type: string; text: string }>;
+    choices: Array<{ message: { content: string } }>;
   };
 
-  const textBlock = apiResponse.content.find((b) => b.type === 'text');
-  if (!textBlock) {
-    throw new Error('No text block in Anthropic response');
+  const choice = apiResponse.choices[0];
+  if (!choice?.message?.content) {
+    throw new Error('No content in DeepSeek response');
   }
 
-  const parsed = JSON.parse(textBlock.text) as AnalysisResult;
+  const parsed = JSON.parse(choice.message.content) as AnalysisResult;
   return validateStopLoss(parsed);
 }
 

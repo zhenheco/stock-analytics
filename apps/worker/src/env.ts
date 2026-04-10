@@ -8,7 +8,7 @@ export interface Env {
   INGEST_WEBHOOK_TOKEN: string;
 
   // LLM
-  ANTHROPIC_API_KEY: string;
+  DEEPSEEK_API_KEY: string;
 
   // Discord
   DISCORD_BOT_TOKEN: string;

@@ -3,6 +3,7 @@ import { env } from 'cloudflare:test';
 // Read migration SQL as raw string via Vite's ?raw import
 import migrations from '../migrations/0001_init_schema.sql?raw';
 import seedMigration from '../migrations/0002_seed_watchlist.sql?raw';
+import expandWatchlist from '../migrations/0003_expand_watchlist.sql?raw';
 
 function splitStatements(sql: string): string[] {
   return sql
@@ -24,5 +25,10 @@ for (const stmt of splitStatements(migrations)) {
 
 // Apply seed migration
 for (const stmt of splitStatements(seedMigration)) {
+  await env.DB.prepare(stmt).run();
+}
+
+// Apply expanded watchlist migration
+for (const stmt of splitStatements(expandWatchlist)) {
   await env.DB.prepare(stmt).run();
 }

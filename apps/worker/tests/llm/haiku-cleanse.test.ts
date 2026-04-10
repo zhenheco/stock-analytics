@@ -11,12 +11,11 @@ const MOCK_CLEANSE_RESULT: CleanseResult = {
     '台積電近期受惠 AI 需求，CoWoS 先進封裝產能滿載，法人看好下半年營運動能。社群討論熱度高，多數看好後市。',
 };
 
-function mockAnthropicResponse(result: CleanseResult): Response {
+function mockDeepSeekResponse(result: CleanseResult): Response {
   return new Response(
     JSON.stringify({
-      content: [{ type: 'text', text: JSON.stringify(result) }],
-      model: 'claude-haiku-4-5-20251001',
-      stop_reason: 'end_turn',
+      choices: [{ message: { content: JSON.stringify(result) } }],
+      model: 'deepseek-chat',
     }),
     { status: 200, headers: { 'content-type': 'application/json' } },
   );
@@ -54,14 +53,14 @@ describe('runHaikuCleanse', () => {
     await env.DB.exec('DELETE FROM raw_news');
 
     // Set the API key
-    (env as unknown as { ANTHROPIC_API_KEY: string }).ANTHROPIC_API_KEY = 'test-api-key';
+    (env as unknown as { DEEPSEEK_API_KEY: string }).DEEPSEEK_API_KEY = 'test-api-key';
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
   });
 
-  it('queries DB, calls Anthropic API, and returns parsed result', async () => {
+  it('queries DB, calls DeepSeek API, and returns parsed result', async () => {
     // Seed test data
     await env.DB.prepare(
       `INSERT INTO raw_posts (source, url, title, content, mentioned_symbols, posted_at, scraped_at, sentiment)
@@ -84,39 +83,39 @@ describe('runHaikuCleanse', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       capturedUrl = url;
       capturedBody = (init?.body as string) ?? '';
-      return mockAnthropicResponse(MOCK_CLEANSE_RESULT);
+      return mockDeepSeekResponse(MOCK_CLEANSE_RESULT);
     };
 
     const result = await runHaikuCleanse(env, '2330', '台積電');
 
-    expect(capturedUrl).toBe('https://api.anthropic.com/v1/messages');
-    const body = JSON.parse(capturedBody) as { model: string; max_tokens: number; messages: Array<{ content: string }> };
-    expect(body.model).toBe('claude-haiku-4-5-20251001');
+    expect(capturedUrl).toBe('https://api.deepseek.com/chat/completions');
+    const body = JSON.parse(capturedBody) as { model: string; max_tokens: number; messages: Array<{ role: string; content: string }> };
+    expect(body.model).toBe('deepseek-chat');
     expect(body.max_tokens).toBe(1024);
-    expect(body.messages[0]!.content).toContain('2330');
-    expect(body.messages[0]!.content).toContain('台積電好棒');
+    expect(body.messages[1]!.content).toContain('2330');
+    expect(body.messages[1]!.content).toContain('台積電好棒');
 
     expect(result).toEqual(MOCK_CLEANSE_RESULT);
   });
 
-  it('throws on Anthropic API error', async () => {
+  it('throws on DeepSeek API error', async () => {
     globalThis.fetch = async () =>
       new Response('rate limited', { status: 429 });
 
     await expect(runHaikuCleanse(env, '2330', '台積電')).rejects.toThrow(
-      'Anthropic API error 429',
+      'DeepSeek API error 429',
     );
   });
 
-  it('throws when response has no text block', async () => {
+  it('throws when response has no content', async () => {
     globalThis.fetch = async () =>
       new Response(
-        JSON.stringify({ content: [], model: 'claude-haiku-4-5-20251001', stop_reason: 'end_turn' }),
+        JSON.stringify({ choices: [{ message: { content: '' } }], model: 'deepseek-chat' }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       );
 
     await expect(runHaikuCleanse(env, '2330', '台積電')).rejects.toThrow(
-      'No text block',
+      'No content in DeepSeek response',
     );
   });
 });
