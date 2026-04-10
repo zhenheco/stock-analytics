@@ -1,0 +1,108 @@
+import type { Env } from '../env';
+
+export interface CleanseResult {
+  entities: string[];
+  overall_sentiment: number;
+  key_quotes: string[];
+  summary_zh: string;
+}
+
+interface RawPostRow {
+  title: string | null;
+  content: string | null;
+}
+
+interface RawNewsRow {
+  title: string | null;
+  summary: string | null;
+}
+
+function buildPrompt(
+  symbol: string,
+  symbolName: string,
+  posts: RawPostRow[],
+  news: RawNewsRow[],
+): string {
+  const postBlock = posts
+    .map((p, i) => `${i + 1}. ${p.title ?? '(無標題)'}\n${p.content ?? ''}`)
+    .join('\n\n');
+  const newsBlock = news
+    .map((n, i) => `${i + 1}. ${n.title ?? '(無標題)'}\n${n.summary ?? ''}`)
+    .join('\n\n');
+
+  return `你是金融資料清洗助手。以下是 ${symbol} ${symbolName} 的相關貼文與新聞，請輸出結構化摘要 JSON：
+
+【貼文】
+${postBlock || '（無資料）'}
+
+【新聞】
+${newsBlock || '（無資料）'}
+
+請輸出（只要 JSON，不要 markdown）：
+{"entities": [...], "overall_sentiment": <-1.0~1.0>, "key_quotes": [...3-5], "summary_zh": "<200字>"}`;
+}
+
+export async function runHaikuCleanse(
+  env: Env,
+  symbol: string,
+  symbolName: string,
+): Promise<CleanseResult> {
+  const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+  const postsResult = await env.DB.prepare(
+    `SELECT title, content FROM raw_posts
+     WHERE mentioned_symbols LIKE ? AND scraped_at > ?
+     ORDER BY scraped_at DESC LIMIT 30`,
+  )
+    .bind(`%"${symbol}"%`, twentyFourHoursAgo)
+    .all<RawPostRow>();
+
+  const newsResult = await env.DB.prepare(
+    `SELECT title, summary FROM raw_news
+     WHERE related_tw_symbols LIKE ? AND scraped_at > ?
+     ORDER BY scraped_at DESC LIMIT 15`,
+  )
+    .bind(`%"${symbol}"%`, twentyFourHoursAgo)
+    .all<RawNewsRow>();
+
+  const prompt = buildPrompt(
+    symbol,
+    symbolName,
+    postsResult.results,
+    newsResult.results,
+  );
+
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'x-api-key': env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2023-06-01',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 1024,
+      messages: [{ role: 'user', content: prompt }],
+    }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Anthropic API error ${res.status}: ${text}`);
+  }
+
+  const apiResponse = (await res.json()) as {
+    content: Array<{ type: string; text: string }>;
+  };
+
+  const textBlock = apiResponse.content.find((b) => b.type === 'text');
+  if (!textBlock) {
+    throw new Error('No text block in Anthropic response');
+  }
+
+  const parsed = JSON.parse(textBlock.text) as CleanseResult;
+  return parsed;
+}
+
+// Exported for testing
+export { buildPrompt };

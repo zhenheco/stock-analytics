@@ -1,0 +1,206 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { env } from 'cloudflare:test';
+import { publishRecommendations, buildEmbed } from '../../src/discord/publisher';
+import type { RecommendationRow } from '../../src/discord/publisher';
+
+const MOCK_REC: RecommendationRow = {
+  id: 1,
+  symbol: '2330',
+  action: 'buy',
+  star_rating: 4,
+  entry_low: 800,
+  entry_high: 820,
+  take_profit: 900,
+  stop_loss: 760,
+  operation: '分批買進',
+  reasoning: '技術面多頭排列，籌碼面法人持續買超，AI 需求持續成長帶動營收',
+  risks: JSON.stringify(['美中關係惡化', '需求反轉']),
+  evidence_posts: JSON.stringify([
+    { source: 'ptt', url: 'https://ptt.cc/1' },
+    { source: 'cnyes', url: 'https://cnyes.com/1' },
+  ]),
+  triggered_signals: JSON.stringify(['macd_golden_cross', 'foreign_buy_3d']),
+};
+
+describe('buildEmbed', () => {
+  it('builds correct Discord embed structure', () => {
+    const payload = buildEmbed(MOCK_REC, '台積電') as {
+      embeds: Array<{
+        title: string;
+        color: number;
+        fields: Array<{ name: string; value: string }>;
+        timestamp: string;
+      }>;
+      components: Array<{
+        type: number;
+        components: Array<{ custom_id: string; label: string }>;
+      }>;
+    };
+
+    expect(payload.embeds).toHaveLength(1);
+    const embed = payload.embeds[0]!;
+    expect(embed.title).toContain('2330');
+    expect(embed.title).toContain('台積電');
+    expect(embed.title).toContain('buy');
+    expect(embed.color).toBe(0x00ff00); // buy = green
+
+    // Check fields
+    const fieldNames = embed.fields.map((f) => f.name);
+    expect(fieldNames).toContain('建議區間');
+    expect(fieldNames).toContain('停利');
+    expect(fieldNames).toContain('停損');
+    expect(fieldNames).toContain('操作方式');
+    expect(fieldNames).toContain('觸發訊號');
+    expect(fieldNames).toContain('LLM 分析');
+    expect(fieldNames).toContain('風險');
+    expect(fieldNames).toContain('參考來源');
+
+    const rangeField = embed.fields.find((f) => f.name === '建議區間')!;
+    expect(rangeField.value).toBe('800 ~ 820');
+
+    const signalsField = embed.fields.find((f) => f.name === '觸發訊號')!;
+    expect(signalsField.value).toContain('macd_golden_cross');
+
+    const evidenceField = embed.fields.find((f) => f.name === '參考來源')!;
+    expect(evidenceField.value).toContain('[ptt](https://ptt.cc/1)');
+
+    // Check components (buttons)
+    expect(payload.components).toHaveLength(2);
+    const ratingRow = payload.components[0]!;
+    expect(ratingRow.components).toHaveLength(5);
+    expect(ratingRow.components[0]!.custom_id).toBe('rate_1_1');
+    expect(ratingRow.components[4]!.custom_id).toBe('rate_1_5');
+
+    const actionRow = payload.components[1]!;
+    expect(actionRow.components).toHaveLength(2);
+    expect(actionRow.components[0]!.custom_id).toBe('sim_1');
+    expect(actionRow.components[1]!.custom_id).toBe('reject_1');
+  });
+
+  it('uses red color for sell action', () => {
+    const sellRec = { ...MOCK_REC, action: 'sell' };
+    const payload = buildEmbed(sellRec, '台積電') as {
+      embeds: Array<{ color: number }>;
+    };
+    expect(payload.embeds[0]!.color).toBe(0xff0000);
+  });
+
+  it('uses amber color for hold/watch', () => {
+    const holdRec = { ...MOCK_REC, action: 'hold' };
+    const payload = buildEmbed(holdRec, '台積電') as {
+      embeds: Array<{ color: number }>;
+    };
+    expect(payload.embeds[0]!.color).toBe(0xffaa00);
+  });
+
+  it('handles null values gracefully', () => {
+    const nullRec: RecommendationRow = {
+      ...MOCK_REC,
+      entry_low: null,
+      entry_high: null,
+      take_profit: null,
+      stop_loss: null,
+      operation: null,
+      reasoning: null,
+      risks: null,
+      evidence_posts: null,
+      triggered_signals: null,
+    };
+    const payload = buildEmbed(nullRec, '台積電') as {
+      embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
+    };
+    const rangeField = payload.embeds[0]!.fields.find((f) => f.name === '建議區間')!;
+    expect(rangeField.value).toBe('N/A ~ N/A');
+  });
+});
+
+describe('publishRecommendations', () => {
+  let originalFetch: typeof globalThis.fetch;
+  let capturedRequests: Array<{ url: string; body: string }>;
+
+  beforeEach(async () => {
+    originalFetch = globalThis.fetch;
+    capturedRequests = [];
+
+    await env.DB.exec('DELETE FROM recommendations');
+
+    (env as unknown as { DISCORD_WEBHOOK_URL: string }).DISCORD_WEBHOOK_URL =
+      'https://discord.com/api/webhooks/test/token';
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it('sends embeds to Discord webhook and saves message ID', async () => {
+    // Insert a recommendation
+    await env.DB.prepare(
+      `INSERT INTO recommendations (id, symbol, session, action, star_rating, entry_low, entry_high,
+        take_profit, stop_loss, operation, reasoning, risks, evidence_posts, triggered_signals, total_score, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    )
+      .bind(
+        100, '2330', 'pre_market', 'buy', 4, 800, 820,
+        900, 760, '分批買進', '看好', '["風險"]', '[]', '["macd_golden_cross"]', 3.5,
+      )
+      .run();
+
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      capturedRequests.push({ url, body: (init?.body as string) ?? '' });
+      return new Response(JSON.stringify({ id: 'discord-msg-123' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    await publishRecommendations(env, 'pre_market');
+
+    expect(capturedRequests).toHaveLength(1);
+    expect(capturedRequests[0]!.url).toContain('discord.com/api/webhooks/test/token');
+    expect(capturedRequests[0]!.url).toContain('wait=true');
+
+    // Verify discord_message_id was saved
+    const row = await env.DB.prepare(
+      'SELECT discord_message_id FROM recommendations WHERE id = 100',
+    ).first<{ discord_message_id: string | null }>();
+    expect(row?.discord_message_id).toBe('discord-msg-123');
+  });
+
+  it('skips recommendations that already have discord_message_id', async () => {
+    await env.DB.prepare(
+      `INSERT INTO recommendations (id, symbol, session, action, star_rating, discord_message_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`,
+    )
+      .bind(101, '2330', 'pre_market', 'buy', 3, 'already-sent')
+      .run();
+
+    globalThis.fetch = async () => {
+      throw new Error('should not be called');
+    };
+
+    // Should not throw — no recommendations to send
+    await publishRecommendations(env, 'pre_market');
+  });
+
+  it('continues on Discord webhook failure', async () => {
+    await env.DB.prepare(
+      `INSERT INTO recommendations (id, symbol, session, action, star_rating, created_at)
+       VALUES (?, ?, ?, ?, ?, datetime('now'))`,
+    )
+      .bind(102, '2330', 'pre_market', 'buy', 3)
+      .run();
+
+    globalThis.fetch = async () =>
+      new Response('rate limited', { status: 429 });
+
+    // Should not throw
+    await publishRecommendations(env, 'pre_market');
+
+    // discord_message_id should remain null
+    const row = await env.DB.prepare(
+      'SELECT discord_message_id FROM recommendations WHERE id = 102',
+    ).first<{ discord_message_id: string | null }>();
+    expect(row?.discord_message_id).toBeNull();
+  });
+});

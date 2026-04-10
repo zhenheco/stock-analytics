@@ -1,5 +1,6 @@
 import type { Env } from '../env';
 import { handleIngestSocial } from './ingest-social';
+import { handleInteraction } from '../discord/interactions';
 
 export async function route(
   request: Request,
@@ -9,6 +10,9 @@ export async function route(
   const url = new URL(request.url);
   if (url.pathname === '/ingest/social' && request.method === 'POST') {
     return handleIngestSocial(request, env, ctx);
+  }
+  if (url.pathname === '/interactions' && request.method === 'POST') {
+    return handleInteraction(request, env, ctx);
   }
   if (url.pathname === '/health') {
     return new Response('ok', { status: 200 });
