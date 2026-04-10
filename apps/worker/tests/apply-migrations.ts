@@ -2,20 +2,27 @@ import { env } from 'cloudflare:test';
 
 // Read migration SQL as raw string via Vite's ?raw import
 import migrations from '../migrations/0001_init_schema.sql?raw';
+import seedMigration from '../migrations/0002_seed_watchlist.sql?raw';
 
-// Split by semicolons into individual statements, strip comments,
-// and execute each statement separately
-const statements = migrations
-  .split(';')
-  .map((s: string) =>
-    s
-      .split('\n')
-      .filter((line: string) => !line.trimStart().startsWith('--'))
-      .join('\n')
-      .trim(),
-  )
-  .filter((s: string) => s.length > 0);
+function splitStatements(sql: string): string[] {
+  return sql
+    .split(';')
+    .map((s: string) =>
+      s
+        .split('\n')
+        .filter((line: string) => !line.trimStart().startsWith('--'))
+        .join('\n')
+        .trim(),
+    )
+    .filter((s: string) => s.length > 0);
+}
 
-for (const stmt of statements) {
+// Apply schema migration
+for (const stmt of splitStatements(migrations)) {
+  await env.DB.prepare(stmt).run();
+}
+
+// Apply seed migration
+for (const stmt of splitStatements(seedMigration)) {
   await env.DB.prepare(stmt).run();
 }
