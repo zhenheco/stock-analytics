@@ -1,0 +1,71 @@
+# Tech Stack — Stock Analytics (台股個人操作助手)
+
+## Platform
+- **Runtime**: Cloudflare Workers Pro (user 已付費)
+- **DB**: Cloudflare D1 (SQLite)
+  - Database UUID: `f50bffcf-bf70-45ce-a2d5-5c5b0448ebe1`
+  - Name: `stock-analytics`
+  - Region: APAC
+  - CF Account: `Acejou27@gmail.com's Account` (id `f9916b95d011e8ad2a3fe10883053b0f`)
+- **Queues**: scraper-queue, analysis-queue, llm-queue (待 Task 5+ 建立)
+- **Scheduled tasks**: Workers Cron Triggers
+  - `0 22 * * *` (UTC) = 06:00 TPE → morning fetch
+  - `35 5 * * 1-5` (UTC weekdays) = 13:35 TPE → after-market fetch
+- **Deploy command**: `cd apps/worker && pnpm deploy`（即 `wrangler deploy`）
+- **Git email**: `acejou27@gmail.com`
+
+## Language & Tooling
+- **Language**: TypeScript strict mode + `noUncheckedIndexedAccess`
+- **Package manager**: pnpm 9.12.0 (workspaces)
+- **Monorepo layout**:
+  - `apps/worker/` — Cloudflare Worker
+  - `apps/scrapers/` — Playwright scrapers (跑在 GitHub Actions)
+- **Test framework**: Vitest 2.1.x + `@cloudflare/vitest-pool-workers`
+  - ⚠️ Pool-workers 只在 ASCII 路徑可用（見 §Gotchas）
+- **Typecheck**: `tsc --noEmit`
+
+## External APIs & Secrets
+Stored via `printf "%s" "$VAR" | npx wrangler secret put NAME`（防 `\n` 污染）：
+- `FINMIND_TOKEN` — FinMind 台股價格+籌碼
+- `FINNHUB_KEY` — US company news
+- `ALPHAVANTAGE_KEY` — news sentiment (free tier 25/day)
+- `DISCORD_BOT_TOKEN` / `DISCORD_WEBHOOK_URL` / `DISCORD_PUBLIC_KEY` / `DISCORD_CHANNEL_ID`
+- `ANTHROPIC_API_KEY` — Claude (Haiku 清洗 + Sonnet 分析)
+- `INGEST_WEBHOOK_TOKEN` — HMAC-SHA256 shared secret with GitHub Actions scrapers
+
+## Third-party Scraper Dependencies
+- **GitHub Actions** 跑 Playwright 抓 Threads / Dcard / CMoney（每 2h）
+- 抓完 POST 到 Workers `/ingest/social` (HMAC 驗證)
+- **Workers 裡直接抓**：PTT (HTML)、FinMind、Finnhub、Alpha Vantage、RSS (Reuters/CNBC/Yahoo)
+
+## Key Architectural Decisions
+- **不用 Durable Objects**：單用戶不需要
+- **不用 Discord Gateway (WebSocket)**：HTTP Interactions + Buttons 即可（3 秒 ACK → `ctx.waitUntil()` 處理重活）
+- **LLM 兩階段**：Haiku 4.5 清洗 raw posts → Sonnet 4.6 分析
+- **Weight learning 半自動**：貝氏更新 + 硬上下界 + 人工核可（避免小樣本 overfit）
+- **模擬倉雙模式**：auto (benchmark) + manual (用戶挑)，100 萬起始
+
+## Gotchas
+- **❌ 不可放非 ASCII 路徑**：`@cloudflare/vitest-pool-workers` 會壞（URI-encode path → workerd resolver 找不到 `cloudflare:test-internal`）。全 ASCII 路徑是強制要求。詳見 `~/.claude/skills/auto-skill/knowledge-base/cloudflare-workers-non-ascii-path.md`
+- **環境變數設定用 `printf` 不用 `echo`**：防 `\n` 污染 webhook secret 比對
+- **Wrangler whoami 顯示 OAuth token**：不要手動登出，否則後面所有 CLI 操作會壞
+
+## Repository Structure (以 Task 4 結束時的狀態)
+```
+stock-analytics/
+├── docs/superpowers/
+│   ├── specs/2026-04-10-tw-stock-assistant-design.md
+│   └── plans/2026-04-10-phase1-data-collection.md
+├── apps/worker/
+│   ├── migrations/0001_init_schema.sql (13 tables)
+│   ├── src/
+│   │   ├── index.ts (fetch + scheduled handlers, 目前是 skeleton)
+│   │   ├── env.ts (Env interface)
+│   │   └── lib/auth.ts (HMAC-SHA256 sign/verify)
+│   ├── tests/lib/auth.test.ts (4 passing)
+│   ├── package.json, tsconfig.json, wrangler.toml
+│   └── vitest.config.ts (⚠️ 搬路徑後需改回 defineWorkersConfig)
+├── package.json, pnpm-workspace.yaml, tsconfig.base.json
+├── .env.example, .gitignore
+└── TECH-STACK.md (this file)
+```
