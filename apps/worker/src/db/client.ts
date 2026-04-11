@@ -1,4 +1,5 @@
 import type { NormalizedPost, NormalizedNews, NormalizedPriceRow } from '../ingest/types';
+import type { UniverseRow } from '../ingest/twse-universe';
 
 /**
  * Bulk-insert raw posts into raw_posts table.
@@ -104,4 +105,34 @@ export async function insertPriceRows(
 
   const results = await db.batch(stmts);
   return results.reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
+}
+
+/**
+ * Upsert universe rows into D1. Uses batched statements (100 per batch, D1 limit).
+ * Returns the total number of rows processed.
+ */
+export async function upsertUniverse(db: D1Database, rows: UniverseRow[]): Promise<number> {
+  if (rows.length === 0) return 0;
+
+  const stmts: D1PreparedStatement[] = rows.map((r) =>
+    db
+      .prepare(
+        `INSERT INTO universe (symbol, name, market, industry, sub_industry, is_active, updated_at)
+         VALUES (?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+         ON CONFLICT(symbol) DO UPDATE SET
+           name = excluded.name,
+           market = excluded.market,
+           industry = excluded.industry,
+           sub_industry = excluded.sub_industry,
+           is_active = 1,
+           updated_at = CURRENT_TIMESTAMP`,
+      )
+      .bind(r.symbol, r.name, r.market, r.industry, r.sub_industry),
+  );
+
+  for (let i = 0; i < stmts.length; i += 100) {
+    await db.batch(stmts.slice(i, i + 100));
+  }
+
+  return rows.length;
 }
