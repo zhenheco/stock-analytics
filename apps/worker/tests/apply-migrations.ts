@@ -7,46 +7,34 @@ import expandWatchlist from '../migrations/0003_expand_watchlist.sql?raw';
 import watchlistSelectionSchema from '../migrations/0004_watchlist_selection_schema.sql?raw';
 import seedFactorCatalog from '../migrations/0005_seed_factor_catalog_and_policy.sql?raw';
 import seedPromptVersions from '../migrations/0006_seed_initial_prompt_versions.sql?raw';
-
-function splitStatements(sql: string): string[] {
-  return sql
-    .split(';')
-    .map((s: string) =>
-      s
-        .split('\n')
-        .filter((line: string) => !line.trimStart().startsWith('--'))
-        .join('\n')
-        .trim(),
-    )
-    .filter((s: string) => s.length > 0);
-}
+import { splitSqlStatements } from '../src/lib/split-sql';
 
 // Apply schema migration
-for (const stmt of splitStatements(migrations)) {
+for (const stmt of splitSqlStatements(migrations)) {
   await env.DB.prepare(stmt).run();
 }
 
 // Apply seed migration
-for (const stmt of splitStatements(seedMigration)) {
+for (const stmt of splitSqlStatements(seedMigration)) {
   await env.DB.prepare(stmt).run();
 }
 
 // Apply expanded watchlist migration
-for (const stmt of splitStatements(expandWatchlist)) {
+for (const stmt of splitSqlStatements(expandWatchlist)) {
   await env.DB.prepare(stmt).run();
 }
 
 // Apply watchlist selection schema (0004)
-for (const stmt of splitStatements(watchlistSelectionSchema)) {
+for (const stmt of splitSqlStatements(watchlistSelectionSchema)) {
   await env.DB.prepare(stmt).run();
 }
 
 // Apply factor catalog + policy seed (0005)
-for (const stmt of splitStatements(seedFactorCatalog)) {
+for (const stmt of splitSqlStatements(seedFactorCatalog)) {
   await env.DB.prepare(stmt).run();
 }
 
 // Apply initial prompt versions seed (0006)
-for (const stmt of splitStatements(seedPromptVersions)) {
+for (const stmt of splitSqlStatements(seedPromptVersions)) {
   await env.DB.prepare(stmt).run();
 }

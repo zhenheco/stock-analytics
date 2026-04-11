@@ -34,6 +34,9 @@ export async function runStockProfileBackfillBatch(
       `SELECT u.symbol, u.name, u.industry
        FROM universe u
        LEFT JOIN stock_profile p ON p.symbol = u.symbol
+       -- Task 0 prerequisite note: retry_count filter is deferred until migration
+       -- 0007 adds stock_profile.retry_count; current 0001-0006 test schema does
+       -- not have that column, and this query is exercised by existing tests.
        WHERE p.symbol IS NULL
        ORDER BY u.symbol
        LIMIT ?`,
