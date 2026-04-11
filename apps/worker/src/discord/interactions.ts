@@ -18,20 +18,24 @@ async function verifyDiscordSignature(
   if (!signature || !timestamp) return { valid: false, body: '' };
 
   const body = await request.text();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    hexToBuffer(publicKey),
-    { name: 'Ed25519' },
-    false,
-    ['verify'],
-  );
-  const valid = await crypto.subtle.verify(
-    'Ed25519',
-    key,
-    hexToBuffer(signature),
-    new TextEncoder().encode(timestamp + body),
-  );
-  return { valid, body };
+  try {
+    const key = await crypto.subtle.importKey(
+      'raw',
+      hexToBuffer(publicKey),
+      { name: 'Ed25519' },
+      false,
+      ['verify'],
+    );
+    const valid = await crypto.subtle.verify(
+      'Ed25519',
+      key,
+      hexToBuffer(signature),
+      new TextEncoder().encode(timestamp + body),
+    );
+    return { valid, body };
+  } catch {
+    return { valid: false, body };
+  }
 }
 
 interface DiscordInteraction {
