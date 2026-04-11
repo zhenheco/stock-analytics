@@ -7,6 +7,7 @@ import { runLlmPipeline } from './llm/pipeline';
 import { publishRecommendations } from './discord/publisher';
 import { runSimulationEngine } from './simulation/engine';
 import { runWeightReview } from './review/engine';
+import { runRefreshUniverse } from './crons/refresh-universe';
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -78,6 +79,13 @@ export default {
     // 12:00 UTC Sunday = 20:00 TPE — weight review
     if (event.cron === '0 12 * * 0') {
       ctx.waitUntil(runWeightReview(env));
+    }
+
+    // 每月 1 號 14:00 UTC = 22:00 TPE — universe monthly refresh
+    if (event.cron === '0 14 1 * *') {
+      ctx.waitUntil(runRefreshUniverse(env).catch((err) => {
+        console.error('runRefreshUniverse failed:', err);
+      }));
     }
   },
 };

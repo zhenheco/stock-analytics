@@ -21,7 +21,8 @@ crons = [
   "0 6 * * 1-5",
   "35 6 * * 1-5",
   "40 6 * * 1-5",
-  "0 12 * * SUN"
+  "0 12 * * SUN",
+  "0 14 1 * *"
 ]
 # 22:00 UTC = 06:00 TPE — morning data fetch
 # 00:00 UTC = 08:00 TPE — signal engine + candidate filter
@@ -31,3 +32,4 @@ crons = [
 # 06:35 UTC = 14:35 TPE — Discord post-market publish
 # 06:40 UTC = 14:40 TPE — simulation engine
 # 12:00 UTC Sunday = 20:00 TPE — weight review
+# 14:00 UTC day-of-month 1 = 22:00 TPE — universe monthly refresh
