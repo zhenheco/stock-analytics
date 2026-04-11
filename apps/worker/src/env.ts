@@ -6,6 +6,7 @@ export interface Env {
   FINNHUB_KEY: string;
   ALPHAVANTAGE_KEY: string;
   INGEST_WEBHOOK_TOKEN: string;
+  ADMIN_BEARER_TOKEN: string;   // separated from INGEST_WEBHOOK_TOKEN, used only by /admin/* endpoints
 
   // LLM via Cloudflare AI Gateway (compat endpoint, BYOK)
   AI_GATEWAY_URL: string;      // full URL: https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat/chat/completions

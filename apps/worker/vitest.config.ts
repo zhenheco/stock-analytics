@@ -11,6 +11,7 @@ export default defineWorkersConfig({
           compatibilityFlags: ['nodejs_compat'],
           bindings: {
             INGEST_WEBHOOK_TOKEN: 'test-secret-token',
+            ADMIN_BEARER_TOKEN: 'test-admin-token',
             FINMIND_TOKEN: 'test-finmind-token',
             FINNHUB_KEY: 'test-finnhub-key',
             ALPHAVANTAGE_KEY: 'test-alphavantage-key',

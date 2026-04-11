@@ -12,7 +12,7 @@ beforeEach(async () => {
     env.DB.prepare(`INSERT INTO universe (symbol, name, market, industry) VALUES ('2330', '台積電', 'TWSE', '半導體業')`),
     env.DB.prepare(`INSERT INTO universe (symbol, name, market, industry) VALUES ('3706', '神達',    'TWSE', '其他電子業')`),
   ]);
-  (env as unknown as { INGEST_WEBHOOK_TOKEN: string }).INGEST_WEBHOOK_TOKEN = TOKEN;
+  (env as unknown as { ADMIN_BEARER_TOKEN: string }).ADMIN_BEARER_TOKEN = TOKEN;
 });
 
 describe('handleAdminAliasesSeed', () => {

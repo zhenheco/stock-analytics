@@ -26,7 +26,7 @@ beforeEach(async () => {
       }),
     ),
   );
-  (env as unknown as { INGEST_WEBHOOK_TOKEN: string }).INGEST_WEBHOOK_TOKEN = TOKEN;
+  (env as unknown as { ADMIN_BEARER_TOKEN: string }).ADMIN_BEARER_TOKEN = TOKEN;
 });
 
 afterEach(() => {

@@ -6,7 +6,7 @@ export async function handleAdminRefreshUniverse(
   request: Request,
   env: Env,
 ): Promise<Response> {
-  if (!verifyAdminAuth(request, env.INGEST_WEBHOOK_TOKEN)) {
+  if (!verifyAdminAuth(request, env.ADMIN_BEARER_TOKEN)) {
     return new Response('unauthorized', { status: 401 });
   }
   try {
