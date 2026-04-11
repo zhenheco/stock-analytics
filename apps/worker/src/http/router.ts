@@ -3,6 +3,7 @@ import { handleIngestSocial } from './ingest-social';
 import { handleInteraction } from '../discord/interactions';
 import { handleAdminRefreshUniverse } from './admin-refresh-universe';
 import { handleAdminStockProfileBackfill } from './admin-stock-profile-backfill';
+import { handleAdminAliasesSeed } from './admin-aliases-seed';
 
 export async function route(
   request: Request,
@@ -24,6 +25,9 @@ export async function route(
   }
   if (url.pathname === '/admin/stock-profile/backfill' && request.method === 'POST') {
     return handleAdminStockProfileBackfill(request, env);
+  }
+  if (url.pathname === '/admin/aliases/seed-from-names' && request.method === 'POST') {
+    return handleAdminAliasesSeed(request, env);
   }
   return new Response('not found', { status: 404 });
 }
