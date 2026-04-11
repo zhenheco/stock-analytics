@@ -2,6 +2,7 @@ import type { Env } from '../env';
 import { handleIngestSocial } from './ingest-social';
 import { handleInteraction } from '../discord/interactions';
 import { handleAdminRefreshUniverse } from './admin-refresh-universe';
+import { handleAdminStockProfileBackfill } from './admin-stock-profile-backfill';
 
 export async function route(
   request: Request,
@@ -20,6 +21,9 @@ export async function route(
   }
   if (url.pathname === '/admin/refresh-universe' && request.method === 'POST') {
     return handleAdminRefreshUniverse(request, env);
+  }
+  if (url.pathname === '/admin/stock-profile/backfill' && request.method === 'POST') {
+    return handleAdminStockProfileBackfill(request, env);
   }
   return new Response('not found', { status: 404 });
 }
