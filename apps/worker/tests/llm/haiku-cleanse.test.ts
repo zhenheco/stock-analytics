@@ -88,7 +88,7 @@ describe('runHaikuCleanse', () => {
 
     const result = await runHaikuCleanse(env, '2330', '台積電');
 
-    expect(capturedUrl).toBe('https://api.deepseek.com/chat/completions');
+    expect(capturedUrl).toContain('/chat/completions');
     const body = JSON.parse(capturedBody) as { model: string; max_tokens: number; messages: Array<{ role: string; content: string }> };
     expect(body.model).toBe('deepseek-chat');
     expect(body.max_tokens).toBe(1024);

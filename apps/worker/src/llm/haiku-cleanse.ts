@@ -72,7 +72,7 @@ export async function runHaikuCleanse(
     newsResult.results,
   );
 
-  const res = await fetch('https://api.deepseek.com/chat/completions', {
+  const res = await fetch(`${env.AI_GATEWAY_URL}/chat/completions`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${env.DEEPSEEK_API_KEY}`,

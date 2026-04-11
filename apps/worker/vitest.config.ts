@@ -15,6 +15,7 @@ export default defineWorkersConfig({
             FINNHUB_KEY: 'test-finnhub-key',
             ALPHAVANTAGE_KEY: 'test-alphavantage-key',
             DEEPSEEK_API_KEY: 'test-deepseek-key',
+            AI_GATEWAY_URL: 'https://gateway.ai.cloudflare.com/v1/test/test/deepseek',
             DISCORD_BOT_TOKEN: 'test-discord-bot-token',
             DISCORD_WEBHOOK_URL: 'https://discord.com/api/webhooks/test/token',
             DISCORD_PUBLIC_KEY: 'test-discord-public-key',
