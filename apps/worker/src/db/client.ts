@@ -26,8 +26,13 @@ export async function insertRawPosts(db: D1Database, posts: NormalizedPost[]): P
       ),
   );
 
-  const results = await db.batch(stmts);
-  return results.reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
+  const changes: number[] = [];
+  for (let i = 0; i < stmts.length; i += 100) {
+    const results = await db.batch(stmts.slice(i, i + 100));
+    for (const r of results) changes.push(r.meta.changes ?? 0);
+  }
+
+  return changes.reduce((sum, c) => sum + c, 0);
 }
 
 /**
@@ -55,8 +60,13 @@ export async function insertRawNews(db: D1Database, news: NormalizedNews[]): Pro
       ),
   );
 
-  const results = await db.batch(stmts);
-  return results.reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
+  const changes: number[] = [];
+  for (let i = 0; i < stmts.length; i += 100) {
+    const results = await db.batch(stmts.slice(i, i + 100));
+    for (const r of results) changes.push(r.meta.changes ?? 0);
+  }
+
+  return changes.reduce((sum, c) => sum + c, 0);
 }
 
 /**
@@ -103,8 +113,13 @@ export async function insertPriceRows(
       ),
   );
 
-  const results = await db.batch(stmts);
-  return results.reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
+  const changes: number[] = [];
+  for (let i = 0; i < stmts.length; i += 100) {
+    const results = await db.batch(stmts.slice(i, i + 100));
+    for (const r of results) changes.push(r.meta.changes ?? 0);
+  }
+
+  return changes.reduce((sum, c) => sum + c, 0);
 }
 
 /**
