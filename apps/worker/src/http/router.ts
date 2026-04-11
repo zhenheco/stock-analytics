@@ -1,6 +1,7 @@
 import type { Env } from '../env';
 import { handleIngestSocial } from './ingest-social';
 import { handleInteraction } from '../discord/interactions';
+import { handleAdminRefreshUniverse } from './admin-refresh-universe';
 
 export async function route(
   request: Request,
@@ -17,9 +18,8 @@ export async function route(
   if (url.pathname === '/health') {
     return new Response('ok', { status: 200 });
   }
-  // Admin routes handled below — all require Bearer auth
-  if (url.pathname.startsWith('/admin/') && request.method === 'POST') {
-    return new Response('admin route not yet mounted', { status: 404 });
+  if (url.pathname === '/admin/refresh-universe' && request.method === 'POST') {
+    return handleAdminRefreshUniverse(request, env);
   }
   return new Response('not found', { status: 404 });
 }
