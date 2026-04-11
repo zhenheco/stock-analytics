@@ -129,7 +129,7 @@ describe('runSonnetAnalysis', () => {
 
   beforeEach(() => {
     originalFetch = globalThis.fetch;
-    (env as unknown as { DEEPSEEK_API_KEY: string }).DEEPSEEK_API_KEY = 'test-api-key';
+    (env as unknown as { CF_AIG_TOKEN: string }).CF_AIG_TOKEN = 'test-aig-token';
   });
 
   afterEach(() => {
@@ -159,7 +159,7 @@ describe('runSonnetAnalysis', () => {
     );
 
     const body = JSON.parse(capturedBody) as { model: string };
-    expect(body.model).toBe('deepseek-chat');
+    expect(body.model).toBe('deepseek/deepseek-chat');
     expect(result.action).toBe('buy');
     expect(result.star_rating).toBe(4);
     expect(result.stop_loss).toBe(770);

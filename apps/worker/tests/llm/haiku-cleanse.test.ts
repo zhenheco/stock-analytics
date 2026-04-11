@@ -52,8 +52,8 @@ describe('runHaikuCleanse', () => {
     await env.DB.exec('DELETE FROM raw_posts');
     await env.DB.exec('DELETE FROM raw_news');
 
-    // Set the API key
-    (env as unknown as { DEEPSEEK_API_KEY: string }).DEEPSEEK_API_KEY = 'test-api-key';
+    // Set the AI Gateway credentials
+    (env as unknown as { CF_AIG_TOKEN: string }).CF_AIG_TOKEN = 'test-aig-token';
   });
 
   afterEach(() => {
@@ -90,7 +90,7 @@ describe('runHaikuCleanse', () => {
 
     expect(capturedUrl).toContain('/chat/completions');
     const body = JSON.parse(capturedBody) as { model: string; max_tokens: number; messages: Array<{ role: string; content: string }> };
-    expect(body.model).toBe('deepseek-chat');
+    expect(body.model).toBe('deepseek/deepseek-chat');
     expect(body.max_tokens).toBe(1024);
     expect(body.messages[1]!.content).toContain('2330');
     expect(body.messages[1]!.content).toContain('台積電好棒');

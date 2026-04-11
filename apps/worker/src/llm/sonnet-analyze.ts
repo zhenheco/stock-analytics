@@ -105,14 +105,14 @@ export async function runSonnetAnalysis(
     similarCases,
   );
 
-  const res = await fetch(`${env.AI_GATEWAY_URL}/chat/completions`, {
+  const res = await fetch(env.AI_GATEWAY_URL, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${env.DEEPSEEK_API_KEY}`,
+      'cf-aig-authorization': `Bearer ${env.CF_AIG_TOKEN}`,
       'content-type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'deepseek-chat',
+      model: 'deepseek/deepseek-chat',
       max_tokens: 2048,
       temperature: 0.3,
       response_format: { type: 'json_object' },
