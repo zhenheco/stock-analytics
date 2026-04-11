@@ -1,5 +1,6 @@
 import type { Env } from '../env';
 import { fetchSymbolDaily } from '../ingest/finmind';
+import { runIngestPipeline } from '../ingest/pipeline';
 import { insertPriceRows } from '../db/client';
 import { startJob, finishJob } from '../lib/job-logger';
 import { withRetry, sleep } from '../lib/rate-limit';
@@ -9,7 +10,10 @@ function todayTpe(): string {
   return now.toISOString().slice(0, 10);
 }
 
-export async function runAfterMarketFetch(env: Env): Promise<void> {
+export async function runAfterMarketFetch(
+  env: Env,
+  ctx?: ExecutionContext,
+): Promise<void> {
   const watchlist = await env.DB.prepare('SELECT symbol FROM watchlist').all<{ symbol: string }>();
   const symbols = watchlist.results.map((r) => r.symbol);
   const today = todayTpe();
@@ -28,4 +32,42 @@ export async function runAfterMarketFetch(env: Env): Promise<void> {
     }
     await sleep(500);
   }
+
+  const pipelineJob = (async () => {
+    try {
+      const result = await runIngestPipeline(env, {});
+      const hitRate = result.entityResolved.processed > 0
+        ? result.entityResolved.matched / result.entityResolved.processed
+        : 0;
+
+      await env.DB.prepare(
+        `INSERT INTO metrics_daily (
+           date,
+           clusters_formed,
+           entity_resolution_hit_rate,
+           llm_calls_deepseek
+         ) VALUES (?, ?, ?, ?)
+         ON CONFLICT(date) DO UPDATE SET
+           clusters_formed = clusters_formed + excluded.clusters_formed,
+           entity_resolution_hit_rate = excluded.entity_resolution_hit_rate,
+           llm_calls_deepseek = llm_calls_deepseek + excluded.llm_calls_deepseek`,
+      )
+        .bind(
+          today,
+          result.clustersInserted,
+          hitRate,
+          result.summary.processed,
+        )
+        .run();
+    } catch (err) {
+      console.error('after-market ingest pipeline failed:', err);
+    }
+  })();
+
+  if (ctx) {
+    ctx.waitUntil(pipelineJob);
+    return;
+  }
+
+  await pipelineJob;
 }

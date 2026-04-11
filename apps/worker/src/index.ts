@@ -46,7 +46,7 @@ export default {
 
     // 05:35 UTC = 13:35 TPE — after-market data fetch
     if (event.cron === '35 5 * * 1-5') {
-      ctx.waitUntil(runAfterMarketFetch(env));
+      ctx.waitUntil(runAfterMarketFetch(env, ctx));
     }
 
     // 06:00 UTC = 14:00 TPE — post-market signal + LLM

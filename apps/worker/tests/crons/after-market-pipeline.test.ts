@@ -1,0 +1,73 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from 'cloudflare:test';
+import { applyAllMigrations } from '../apply-migrations';
+import { runAfterMarketFetch } from '../../src/crons/after-market';
+import * as finmind from '../../src/ingest/finmind';
+import * as pipeline from '../../src/ingest/pipeline';
+
+describe('runAfterMarketFetch pipeline integration', () => {
+  beforeEach(async () => {
+    await applyAllMigrations(env.DB);
+    await env.DB.exec(`
+      DELETE FROM metrics_daily;
+      DELETE FROM price_daily;
+      DELETE FROM watchlist;
+    `);
+    await env.DB.prepare(
+      `INSERT INTO watchlist (symbol, name) VALUES ('2330', '台積電')`,
+    ).run();
+
+    vi.restoreAllMocks();
+    vi.spyOn(finmind, 'fetchSymbolDaily').mockResolvedValue([
+      {
+        date: '2026-04-11',
+        symbol: '2330',
+        open: 100,
+        high: 110,
+        low: 95,
+        close: 105,
+        volume: 123456,
+      },
+    ]);
+  });
+
+  it('runs ingest pipeline and upserts metrics_daily', async () => {
+    const pipelineSpy = vi.spyOn(pipeline, 'runIngestPipeline').mockResolvedValue({
+      entityResolved: { processed: 5, matched: 4 },
+      clusterInputs: 5,
+      clustersInserted: 3,
+      membersInserted: 5,
+      summary: { processed: 3, succeeded: 2, failed: 1 },
+    });
+    let pipelineJob: Promise<unknown> | undefined;
+    const ctx = {
+      waitUntil(promise: Promise<unknown>) {
+        pipelineJob = promise;
+        return promise;
+      },
+      passThroughOnException() {},
+    } as unknown as ExecutionContext;
+
+    await runAfterMarketFetch(env, ctx);
+    await pipelineJob;
+
+    expect(pipelineSpy).toHaveBeenCalledWith(env, {});
+
+    const row = await env.DB.prepare(
+      `SELECT clusters_formed, entity_resolution_hit_rate, llm_calls_deepseek
+         FROM metrics_daily
+        ORDER BY date DESC
+        LIMIT 1`,
+    ).first<{
+      clusters_formed: number;
+      entity_resolution_hit_rate: number;
+      llm_calls_deepseek: number;
+    }>();
+
+    expect(row).toEqual({
+      clusters_formed: 3,
+      entity_resolution_hit_rate: 0.8,
+      llm_calls_deepseek: 3,
+    });
+  });
+});
