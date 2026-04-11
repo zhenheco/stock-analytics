@@ -5,6 +5,10 @@ export interface PersistResult {
   membersInserted: number;
 }
 
+export interface PersistOptions {
+  windowHours?: number;
+}
+
 function cryptoRandomId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `c-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
@@ -12,14 +16,24 @@ function cryptoRandomId(): string {
 export async function persistClusters(
   db: D1Database,
   groups: ClusterGroup[],
+  opts: PersistOptions = {},
 ): Promise<PersistResult> {
   let inserted = 0;
   let membersInserted = 0;
+  const windowHours = opts.windowHours ?? 24;
 
   for (const g of groups) {
+    const threshold = new Date(Date.parse(g.firstSeenAt) - windowHours * 3600_000).toISOString();
     const existing = await db
-      .prepare(`SELECT id FROM event_clusters WHERE cluster_key = ? ORDER BY last_seen_at DESC LIMIT 1`)
-      .bind(g.clusterKey)
+      .prepare(
+        `SELECT id
+           FROM event_clusters
+          WHERE cluster_key = ?
+            AND last_seen_at >= ?
+          ORDER BY last_seen_at DESC
+          LIMIT 1`,
+      )
+      .bind(g.clusterKey, threshold)
       .first<{ id: string }>();
 
     let clusterId: string;

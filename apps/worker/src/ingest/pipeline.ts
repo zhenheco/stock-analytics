@@ -36,14 +36,26 @@ async function loadRecentResolved(
   const sinceIso = new Date(Date.now() - windowHours * 3600_000).toISOString();
   const rows = await env.DB.prepare(
     `SELECT id, 'news' AS source_type, title, published_at, resolved_symbols
-       FROM raw_news
-      WHERE resolved_at IS NOT NULL
+       FROM raw_news rn
+      WHERE rn.resolved_at IS NOT NULL
         AND COALESCE(published_at, scraped_at) >= ?
+        AND NOT EXISTS (
+          SELECT 1
+            FROM event_cluster_members m
+           WHERE m.source_type = 'news'
+             AND m.source_id = CAST(rn.id AS TEXT)
+        )
       UNION ALL
      SELECT id, 'post' AS source_type, title, posted_at AS published_at, resolved_symbols
-       FROM raw_posts
-      WHERE resolved_at IS NOT NULL
+       FROM raw_posts rp
+      WHERE rp.resolved_at IS NOT NULL
         AND COALESCE(posted_at, scraped_at) >= ?
+        AND NOT EXISTS (
+          SELECT 1
+            FROM event_cluster_members m
+           WHERE m.source_type = 'post'
+             AND m.source_id = CAST(rp.id AS TEXT)
+        )
       ORDER BY published_at ASC
       LIMIT ?`,
   )
@@ -78,7 +90,7 @@ export async function runIngestPipeline(
     threshold: jaccardThreshold,
     windowHours,
   });
-  const persist = await persistClusters(env.DB, groups);
+  const persist = await persistClusters(env.DB, groups, { windowHours });
 
   const summary = await runClusterSummarizeBatch(env, { limit: summaryLimit });
 

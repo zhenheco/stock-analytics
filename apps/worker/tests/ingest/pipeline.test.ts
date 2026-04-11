@@ -76,4 +76,33 @@ describe('runIngestPipeline (end-to-end, LLM mocked)', () => {
     expect(res2.entityResolved.processed).toBe(0);
     expect(res2.summary.processed).toBe(0);
   });
+
+  it('does not recluster already-clustered raw rows (mention_count stable)', async () => {
+    await env.DB.exec(`
+      DELETE FROM event_cluster_members;
+      DELETE FROM event_clusters;
+      DELETE FROM raw_news;
+      DELETE FROM raw_posts;
+    `);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO raw_news (source, url, title, published_at) VALUES ('t', 'u10', '台積電財報利多', '2026-04-12T00:00:00Z')`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO raw_news (source, url, title, published_at) VALUES ('t', 'u11', '台積電財報利多', '2026-04-12T01:00:00Z')`,
+      ),
+    ]);
+
+    const first = await runIngestPipeline(env, {});
+    expect(first.clustersInserted).toBeGreaterThan(0);
+
+    const second = await runIngestPipeline(env, {});
+    expect(second.clusterInputs).toBe(0);
+    expect(second.clustersInserted).toBe(0);
+
+    const row = await env.DB.prepare(
+      `SELECT mention_count FROM event_clusters LIMIT 1`,
+    ).first<{ mention_count: number }>();
+    expect(row?.mention_count).toBe(2);
+  });
 });

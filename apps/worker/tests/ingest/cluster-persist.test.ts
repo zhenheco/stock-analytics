@@ -63,4 +63,47 @@ describe('persistClusters', () => {
     const row = await env.DB.prepare(`SELECT source_diversity FROM event_clusters LIMIT 1`).first<{ source_diversity: number }>();
     expect(row?.source_diversity).toBe(2);
   });
+
+  it('does not merge into stale cluster outside time window', async () => {
+    const oldGroup: ClusterGroup = {
+      clusterKey: 'samekey',
+      representativeId: '100',
+      memberIds: ['100'],
+      members: [
+        {
+          id: '100',
+          sourceType: 'news',
+          title: 'X',
+          publishedAt: '2026-04-01T00:00:00Z',
+          symbols: [],
+        },
+      ],
+      firstSeenAt: '2026-04-01T00:00:00Z',
+      lastSeenAt: '2026-04-01T00:00:00Z',
+      symbols: [],
+      title: 'X',
+    };
+    await persistClusters(env.DB, [oldGroup], { windowHours: 24 });
+
+    const newGroup: ClusterGroup = {
+      ...oldGroup,
+      representativeId: '200',
+      memberIds: ['200'],
+      members: [
+        {
+          id: '200',
+          sourceType: 'news',
+          title: 'X again',
+          publishedAt: '2026-04-12T00:00:00Z',
+          symbols: [],
+        },
+      ],
+      firstSeenAt: '2026-04-12T00:00:00Z',
+      lastSeenAt: '2026-04-12T00:00:00Z',
+    };
+    await persistClusters(env.DB, [newGroup], { windowHours: 24 });
+
+    const rows = await env.DB.prepare(`SELECT id FROM event_clusters`).all<{ id: string }>();
+    expect(rows.results.length).toBe(2);
+  });
 });
