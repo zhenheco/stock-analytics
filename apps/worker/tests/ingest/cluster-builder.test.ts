@@ -76,8 +76,8 @@ describe('buildClusters', () => {
       { ...base, id: 'early', title: '伊朗以色列衝突升溫', publishedAt: '2026-04-12T08:00:00Z' },
     ];
     const clusters = buildClusters(inputs, { threshold: 0.35 });
-    expect(clusters[0].representativeId).toBe('early');
-    expect(clusters[0].firstSeenAt).toBe('2026-04-12T08:00:00Z');
-    expect(clusters[0].lastSeenAt).toBe('2026-04-12T12:00:00Z');
+    expect(clusters[0]!.representativeId).toBe('early');
+    expect(clusters[0]!.firstSeenAt).toBe('2026-04-12T08:00:00Z');
+    expect(clusters[0]!.lastSeenAt).toBe('2026-04-12T12:00:00Z');
   });
 });

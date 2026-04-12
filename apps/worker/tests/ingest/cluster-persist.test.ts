@@ -35,8 +35,8 @@ describe('persistClusters', () => {
       mention_count: number;
     }>();
     expect(clusters.results.length).toBe(1);
-    expect(clusters.results[0].title).toBe('伊朗以色列衝突升溫');
-    expect(clusters.results[0].mention_count).toBe(2);
+    expect(clusters.results[0]!.title).toBe('伊朗以色列衝突升溫');
+    expect(clusters.results[0]!.mention_count).toBe(2);
     const members = await env.DB.prepare(`SELECT source_id FROM event_cluster_members`).all<{ source_id: string }>();
     expect(members.results.map((m) => m.source_id).sort()).toEqual(['1', '2']);
   });
@@ -51,7 +51,8 @@ describe('persistClusters', () => {
   it('computes source_diversity from distinct source_type+sourceId source fields', async () => {
     const mixed: ClusterGroup[] = [
       {
-        ...groups[0],
+        ...groups[0]!,
+        clusterKey: groups[0]!.clusterKey,
         members: [
           { id: '3', sourceType: 'news', title: 'A', publishedAt: '2026-04-12T08:00:00Z', symbols: [] },
           { id: '4', sourceType: 'post', title: 'B', publishedAt: '2026-04-12T08:00:00Z', symbols: [] },

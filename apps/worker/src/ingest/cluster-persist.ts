@@ -10,7 +10,7 @@ export interface PersistOptions {
 }
 
 function cryptoRandomId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `c-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return crypto.randomUUID?.() ?? `c-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 export async function persistClusters(

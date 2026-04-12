@@ -29,6 +29,11 @@ describe('runAfterMarketFetch pipeline integration', () => {
         low: 95,
         close: 105,
         volume: 123456,
+        foreign_buy: null,
+        trust_buy: null,
+        dealer_buy: null,
+        margin_balance: null,
+        short_balance: null,
       },
     ]);
   });

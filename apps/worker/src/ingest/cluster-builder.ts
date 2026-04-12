@@ -36,7 +36,7 @@ export function tokenizeTitle(title: string): string[] {
   let run = '';
   const flush = () => {
     for (let i = 0; i < run.length; i++) {
-      tokens.push(run[i]);
+      tokens.push(run.charAt(i));
     }
     for (let i = 0; i + 1 < run.length; i++) {
       tokens.push(run.slice(i, i + 2));
