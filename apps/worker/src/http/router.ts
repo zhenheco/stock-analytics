@@ -4,6 +4,7 @@ import { handleInteraction } from '../discord/interactions';
 import { handleAdminRefreshUniverse } from './admin-refresh-universe';
 import { handleAdminStockProfileBackfill } from './admin-stock-profile-backfill';
 import { handleAdminAliasesSeed } from './admin-aliases-seed';
+import { handleAdminAliasesExpand } from './admin-aliases-expand';
 import { handleAdminIngestProcess } from './admin-ingest-process';
 
 export async function route(
@@ -29,6 +30,9 @@ export async function route(
   }
   if (url.pathname === '/admin/aliases/seed-from-names' && request.method === 'POST') {
     return handleAdminAliasesSeed(request, env);
+  }
+  if (url.pathname === '/admin/aliases/expand' && request.method === 'POST') {
+    return handleAdminAliasesExpand(request, env);
   }
   if (url.pathname === '/admin/ingest/process' && request.method === 'POST') {
     return handleAdminIngestProcess(request, env);
