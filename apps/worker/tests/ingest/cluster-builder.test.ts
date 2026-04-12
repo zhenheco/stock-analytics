@@ -19,8 +19,13 @@ describe('tokenizeTitle', () => {
     );
   });
 
-  it('drops tokens shorter than 2 chars', () => {
-    expect(tokenizeTitle('a b c 是 的')).toEqual([]);
+  it('returns empty array for blank titles', () => {
+    expect(tokenizeTitle('   ')).toEqual([]);
+  });
+
+  it('falls back to full title when no tokens extracted', () => {
+    const tokens = tokenizeTitle('X');
+    expect(tokens.length).toBeGreaterThan(0);
   });
 });
 

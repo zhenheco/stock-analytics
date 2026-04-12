@@ -35,7 +35,9 @@ async function loadRecentResolved(
 ): Promise<ClusterInput[]> {
   const sinceIso = new Date(Date.now() - windowHours * 3600_000).toISOString();
   const rows = await env.DB.prepare(
-    `SELECT id, 'news' AS source_type, title, published_at, resolved_symbols
+    `SELECT id, 'news' AS source_type, title,
+            COALESCE(rn.published_at, rn.scraped_at) AS published_at,
+            resolved_symbols
        FROM raw_news rn
       WHERE rn.resolved_at IS NOT NULL
         AND COALESCE(published_at, scraped_at) >= ?
@@ -46,7 +48,9 @@ async function loadRecentResolved(
              AND m.source_id = CAST(rn.id AS TEXT)
         )
       UNION ALL
-     SELECT id, 'post' AS source_type, title, posted_at AS published_at, resolved_symbols
+     SELECT id, 'post' AS source_type, title,
+            COALESCE(rp.posted_at, rp.scraped_at) AS published_at,
+            resolved_symbols
        FROM raw_posts rp
       WHERE rp.resolved_at IS NOT NULL
         AND COALESCE(posted_at, scraped_at) >= ?

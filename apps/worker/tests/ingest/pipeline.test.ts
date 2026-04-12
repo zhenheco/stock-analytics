@@ -105,4 +105,37 @@ describe('runIngestPipeline (end-to-end, LLM mocked)', () => {
     ).first<{ mention_count: number }>();
     expect(row?.mention_count).toBe(2);
   });
+
+  it('includes raw_news with NULL published_at (uses scraped_at fallback)', async () => {
+    await env.DB.exec(`
+      DELETE FROM event_cluster_members;
+      DELETE FROM event_clusters;
+      DELETE FROM raw_news;
+      DELETE FROM raw_posts;
+      DELETE FROM stock_aliases;
+      DELETE FROM universe;
+    `);
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO universe (symbol, name, market) VALUES ('9999', '測試', 'TWSE')`),
+      env.DB.prepare(
+        `INSERT INTO stock_aliases (alias, symbol, alias_type) VALUES ('測試', '9999', 'name')`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO raw_news (source, url, title, published_at, resolved_symbols, resolved_at)
+         VALUES ('t', 'null-pub', '測試公司新聞', NULL, '["9999"]', datetime('now'))`,
+      ),
+    ]);
+
+    vi.spyOn(summarizer, 'summarizeCluster').mockResolvedValue({
+      title: 't',
+      summary: 's',
+      event_type: 'other',
+      importance: 3,
+      affected_factors: [],
+      prompt_version: 'cluster_summarizer_v1',
+    });
+
+    const res = await runIngestPipeline(env, {});
+    expect(res.clusterInputs).toBeGreaterThanOrEqual(1);
+  });
 });

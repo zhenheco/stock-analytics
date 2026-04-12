@@ -8,6 +8,7 @@ import watchlistSelectionSchema from '../migrations/0004_watchlist_selection_sch
 import seedFactorCatalog from '../migrations/0005_seed_factor_catalog_and_policy.sql?raw';
 import seedPromptVersions from '../migrations/0006_seed_initial_prompt_versions.sql?raw';
 import ingestPipelineSchema from '../migrations/0007_ingest_pipeline_schema.sql?raw';
+import ecmSourceIndex from '../migrations/0008_ecm_source_index.sql?raw';
 import { splitSqlStatements } from '../src/lib/split-sql';
 
 const orderedMigrations = [
@@ -18,6 +19,7 @@ const orderedMigrations = [
   seedFactorCatalog,
   seedPromptVersions,
   ingestPipelineSchema,
+  ecmSourceIndex,
 ];
 
 let appliedMigrations: Promise<void> | null = null;

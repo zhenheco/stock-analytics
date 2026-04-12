@@ -47,6 +47,10 @@ export function tokenizeTitle(title: string): string[] {
   }
   flush();
 
+  if (tokens.length === 0 && title.trim().length > 0) {
+    tokens.push(title.trim().toLowerCase());
+  }
+
   return tokens;
 }
 
