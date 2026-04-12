@@ -7,9 +7,9 @@ import {
 } from '../../src/ingest/cluster-builder';
 
 describe('tokenizeTitle', () => {
-  it('emits CJK bigrams', () => {
+  it('emits CJK unigrams and bigrams', () => {
     expect(tokenizeTitle('台積電 Q1 營收創高')).toEqual(
-      expect.arrayContaining(['台積', '積電', '營收', '收創', '創高']),
+      expect.arrayContaining(['台', '積', '電', '台積', '積電', '營收', '收創', '創高']),
     );
   });
 

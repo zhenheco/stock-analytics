@@ -85,7 +85,7 @@ export async function runIngestPipeline(
   const clusterLimit = opts.clusterLimit ?? 1000;
   const summaryLimit = opts.summaryLimit ?? 50;
   const windowHours = opts.windowHours ?? 24;
-  const jaccardThreshold = opts.jaccardThreshold ?? 0.55;
+  const jaccardThreshold = opts.jaccardThreshold ?? 0.4;
 
   const entityResolved = await runEntityResolutionBatch(env, { limit: entityLimit });
 

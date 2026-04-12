@@ -14,6 +14,8 @@ export interface SummarizeRunnerOptions {
 
 interface PendingCluster {
   id: string;
+  title: string | null;
+  mention_count: number;
 }
 
 interface MemberTitle {
@@ -45,7 +47,7 @@ export async function runClusterSummarizeBatch(
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const maxRetries = opts.maxRetries ?? 3;
   const pending = await env.DB.prepare(
-    `SELECT id
+    `SELECT id, title, mention_count
        FROM event_clusters
       WHERE summarized_at IS NULL
         AND retry_count < ?
@@ -60,6 +62,24 @@ export async function runClusterSummarizeBatch(
 
   for (const cluster of pending.results) {
     try {
+      if (cluster.mention_count === 1) {
+        const fallbackTitle = cluster.title?.trim() ?? '';
+        await env.DB.prepare(
+          `UPDATE event_clusters
+              SET summary = ?,
+                  event_type = 'other',
+                  importance = 3,
+                  affected_factors = '[]',
+                  llm_prompt_version = 'singleton_bypass',
+                  summarized_at = datetime('now')
+            WHERE id = ?`,
+        )
+          .bind(fallbackTitle, cluster.id)
+          .run();
+        succeeded++;
+        continue;
+      }
+
       const titles = await loadTitles(env, cluster.id);
       const summary = await summarizeCluster(env, {
         clusterId: cluster.id,

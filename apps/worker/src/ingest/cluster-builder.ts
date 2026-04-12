@@ -35,6 +35,9 @@ export function tokenizeTitle(title: string): string[] {
 
   let run = '';
   const flush = () => {
+    for (let i = 0; i < run.length; i++) {
+      tokens.push(run[i]);
+    }
     for (let i = 0; i + 1 < run.length; i++) {
       tokens.push(run.slice(i, i + 2));
     }
@@ -79,7 +82,7 @@ export function buildClusters(
   inputs: ClusterInput[],
   opts: BuildClustersOptions = {},
 ): ClusterGroup[] {
-  const threshold = opts.threshold ?? 0.55;
+  const threshold = opts.threshold ?? 0.4;
   const windowMs = (opts.windowHours ?? 24) * 3600_000;
   const sorted = [...inputs].sort((a, b) => a.publishedAt.localeCompare(b.publishedAt));
 
