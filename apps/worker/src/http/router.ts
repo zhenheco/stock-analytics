@@ -8,6 +8,7 @@ import { handleAdminAliasesExpand } from './admin-aliases-expand';
 import { handleAdminIngestProcess } from './admin-ingest-process';
 import { handleAdminFactorMappingSeed } from './admin-factor-mapping-seed';
 import { handleAdminCandidateRun } from './admin-candidate-run';
+import { handleAdminDigestSend } from './admin-digest-send';
 import {
   handleAdminWatchlistAdd,
   handleAdminWatchlistList,
@@ -49,6 +50,9 @@ export async function route(
   }
   if (url.pathname === '/admin/candidate/run' && request.method === 'POST') {
     return handleAdminCandidateRun(request, env);
+  }
+  if (url.pathname === '/admin/digest/send' && request.method === 'POST') {
+    return handleAdminDigestSend(request, env);
   }
   if (url.pathname === '/admin/watchlist/add' && request.method === 'POST') {
     return handleAdminWatchlistAdd(request, env);

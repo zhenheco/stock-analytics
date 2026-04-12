@@ -5,6 +5,7 @@ import { runAfterMarketFetch } from '../../src/crons/after-market';
 import * as finmind from '../../src/ingest/finmind';
 import * as pipeline from '../../src/ingest/pipeline';
 import * as candidatePipeline from '../../src/candidate/pipeline';
+import * as candidateDigest from '../../src/discord/candidate-digest';
 
 describe('runAfterMarketFetch pipeline integration', () => {
   beforeEach(async () => {
@@ -32,7 +33,7 @@ describe('runAfterMarketFetch pipeline integration', () => {
     ]);
   });
 
-  it('runs ingest pipeline, then candidate pipeline, and upserts metrics_daily', async () => {
+  it('runs ingest pipeline, then candidate pipeline, publishes digest, and upserts metrics_daily', async () => {
     const callOrder: string[] = [];
     const pipelineSpy = vi.spyOn(pipeline, 'runIngestPipeline').mockResolvedValue({
       entityResolved: { processed: 5, matched: 4 },
@@ -60,6 +61,14 @@ describe('runAfterMarketFetch pipeline integration', () => {
         removeSuggested: 1,
       };
     });
+    const digestSpy = vi.spyOn(candidateDigest, 'publishCandidateDigest').mockImplementation(async () => {
+      callOrder.push('digest');
+      return {
+        sent: true,
+        addCount: 2,
+        removeCount: 1,
+      };
+    });
     const consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     let pipelineJob: Promise<unknown> | undefined;
     const ctx = {
@@ -75,7 +84,8 @@ describe('runAfterMarketFetch pipeline integration', () => {
 
     expect(pipelineSpy).toHaveBeenCalledWith(env, {});
     expect(candidateSpy).toHaveBeenCalledWith(env);
-    expect(callOrder).toEqual(['ingest', 'candidate']);
+    expect(digestSpy).toHaveBeenCalledWith(env);
+    expect(callOrder).toEqual(['ingest', 'candidate', 'digest']);
     expect(consoleLogSpy).toHaveBeenCalledWith(
       '[after-market] candidate pipeline: scored=7 add=2 remove=1',
     );
