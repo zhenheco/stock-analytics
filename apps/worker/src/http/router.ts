@@ -7,6 +7,7 @@ import { handleAdminAliasesSeed } from './admin-aliases-seed';
 import { handleAdminAliasesExpand } from './admin-aliases-expand';
 import { handleAdminIngestProcess } from './admin-ingest-process';
 import { handleAdminFactorMappingSeed } from './admin-factor-mapping-seed';
+import { handleAdminCandidateRun } from './admin-candidate-run';
 
 export async function route(
   request: Request,
@@ -40,6 +41,9 @@ export async function route(
   }
   if (url.pathname === '/admin/factor-mapping/seed' && request.method === 'POST') {
     return handleAdminFactorMappingSeed(request, env);
+  }
+  if (url.pathname === '/admin/candidate/run' && request.method === 'POST') {
+    return handleAdminCandidateRun(request, env);
   }
   return new Response('not found', { status: 404 });
 }

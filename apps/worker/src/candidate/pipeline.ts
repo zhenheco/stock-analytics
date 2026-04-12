@@ -1,0 +1,106 @@
+import type { Env } from '../env';
+import { combineScores } from './combiner';
+import { computeLlmScores } from './llm-scorer';
+import { applyReplacementPolicy, loadPolicyConfig, type WatchlistEntry } from './replacement';
+import { computeRuleScores } from './rule-scorer';
+import { computeStatScores } from './stat-scorer';
+import {
+  computeLiquidityScores,
+  computeTechScores,
+} from './tech-liquidity-scorer';
+
+export interface CandidatePipelineResult {
+  candidatesScored: number;
+  candidatesWritten: number;
+  addSuggested: number;
+  removeSuggested: number;
+}
+
+function todayTpe(): string {
+  const now = new Date(Date.now() + 8 * 3600_000);
+  return now.toISOString().slice(0, 10);
+}
+
+export async function runCandidatePipeline(
+  env: Env,
+): Promise<CandidatePipelineResult> {
+  const runDate = todayTpe();
+  const db = env.DB;
+
+  const [rule, stat, llm, tech, liquidity] = await Promise.all([
+    computeRuleScores(db, { windowHours: 48 }),
+    computeStatScores(db),
+    computeLlmScores(db, { windowHours: 48 }),
+    computeTechScores(db),
+    computeLiquidityScores(db),
+  ]);
+
+  const scored = combineScores(rule, stat, llm, tech, liquidity);
+  const topCandidates = scored.slice(0, 50);
+
+  for (const candidate of topCandidates) {
+    await db
+      .prepare(
+        `INSERT INTO candidates (
+           symbol,
+           run_date,
+           total_score,
+           rule_score,
+           stat_score,
+           llm_score,
+           technical_score,
+           liquidity_score,
+           top_clusters,
+           top_factors,
+           confidence,
+           is_new_today
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+         ON CONFLICT(symbol, run_date) DO UPDATE SET
+           total_score = excluded.total_score,
+           rule_score = excluded.rule_score,
+           stat_score = excluded.stat_score,
+           llm_score = excluded.llm_score,
+           technical_score = excluded.technical_score,
+           liquidity_score = excluded.liquidity_score,
+           top_clusters = excluded.top_clusters,
+           top_factors = excluded.top_factors,
+           confidence = excluded.confidence,
+           is_new_today = excluded.is_new_today`,
+      )
+      .bind(
+        candidate.symbol,
+        runDate,
+        candidate.totalScore,
+        candidate.ruleScore,
+        candidate.statScore,
+        candidate.llmScore,
+        candidate.technicalScore,
+        candidate.liquidityScore,
+        JSON.stringify(candidate.topClusters),
+        JSON.stringify(candidate.topFactors),
+        Math.min(candidate.totalScore / 10, 1),
+      )
+      .run();
+  }
+
+  const watchlist = await db
+    .prepare(
+      `SELECT
+         symbol,
+         is_pinned AS isPinned,
+         confidence,
+         last_evidence_at AS lastEvidenceAt,
+         theme_tag AS themeTag
+       FROM watchlist`,
+    )
+    .all<WatchlistEntry>();
+  const policy = await loadPolicyConfig(db);
+  const replacement = applyReplacementPolicy(watchlist.results, scored, policy);
+
+  return {
+    candidatesScored: scored.length,
+    candidatesWritten: topCandidates.length,
+    addSuggested: replacement.addList.length,
+    removeSuggested: replacement.removeList.length,
+  };
+}
