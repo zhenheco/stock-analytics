@@ -8,6 +8,11 @@ import { handleAdminAliasesExpand } from './admin-aliases-expand';
 import { handleAdminIngestProcess } from './admin-ingest-process';
 import { handleAdminFactorMappingSeed } from './admin-factor-mapping-seed';
 import { handleAdminCandidateRun } from './admin-candidate-run';
+import {
+  handleAdminWatchlistAdd,
+  handleAdminWatchlistList,
+  handleAdminWatchlistRemove,
+} from './admin-watchlist';
 
 export async function route(
   request: Request,
@@ -44,6 +49,15 @@ export async function route(
   }
   if (url.pathname === '/admin/candidate/run' && request.method === 'POST') {
     return handleAdminCandidateRun(request, env);
+  }
+  if (url.pathname === '/admin/watchlist/add' && request.method === 'POST') {
+    return handleAdminWatchlistAdd(request, env);
+  }
+  if (url.pathname === '/admin/watchlist/remove' && request.method === 'POST') {
+    return handleAdminWatchlistRemove(request, env);
+  }
+  if (url.pathname === '/admin/watchlist/list' && request.method === 'POST') {
+    return handleAdminWatchlistList(request, env);
   }
   return new Response('not found', { status: 404 });
 }
