@@ -6,6 +6,7 @@ import { handleAdminStockProfileBackfill } from './admin-stock-profile-backfill'
 import { handleAdminAliasesSeed } from './admin-aliases-seed';
 import { handleAdminAliasesExpand } from './admin-aliases-expand';
 import { handleAdminIngestProcess } from './admin-ingest-process';
+import { handleAdminFactorMappingSeed } from './admin-factor-mapping-seed';
 
 export async function route(
   request: Request,
@@ -36,6 +37,9 @@ export async function route(
   }
   if (url.pathname === '/admin/ingest/process' && request.method === 'POST') {
     return handleAdminIngestProcess(request, env);
+  }
+  if (url.pathname === '/admin/factor-mapping/seed' && request.method === 'POST') {
+    return handleAdminFactorMappingSeed(request, env);
   }
   return new Response('not found', { status: 404 });
 }
