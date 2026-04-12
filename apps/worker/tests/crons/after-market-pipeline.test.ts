@@ -4,6 +4,7 @@ import { applyAllMigrations } from '../apply-migrations';
 import { runAfterMarketFetch } from '../../src/crons/after-market';
 import * as finmind from '../../src/ingest/finmind';
 import * as pipeline from '../../src/ingest/pipeline';
+import * as candidatePipeline from '../../src/candidate/pipeline';
 
 describe('runAfterMarketFetch pipeline integration', () => {
   beforeEach(async () => {
@@ -31,7 +32,8 @@ describe('runAfterMarketFetch pipeline integration', () => {
     ]);
   });
 
-  it('runs ingest pipeline and upserts metrics_daily', async () => {
+  it('runs ingest pipeline, then candidate pipeline, and upserts metrics_daily', async () => {
+    const callOrder: string[] = [];
     const pipelineSpy = vi.spyOn(pipeline, 'runIngestPipeline').mockResolvedValue({
       entityResolved: { processed: 5, matched: 4 },
       clusterInputs: 5,
@@ -39,6 +41,26 @@ describe('runAfterMarketFetch pipeline integration', () => {
       membersInserted: 5,
       summary: { processed: 3, succeeded: 2, failed: 1 },
     });
+    pipelineSpy.mockImplementation(async () => {
+      callOrder.push('ingest');
+      return {
+        entityResolved: { processed: 5, matched: 4 },
+        clusterInputs: 5,
+        clustersInserted: 3,
+        membersInserted: 5,
+        summary: { processed: 3, succeeded: 2, failed: 1 },
+      };
+    });
+    const candidateSpy = vi.spyOn(candidatePipeline, 'runCandidatePipeline').mockImplementation(async () => {
+      callOrder.push('candidate');
+      return {
+        candidatesScored: 7,
+        candidatesWritten: 5,
+        addSuggested: 2,
+        removeSuggested: 1,
+      };
+    });
+    const consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     let pipelineJob: Promise<unknown> | undefined;
     const ctx = {
       waitUntil(promise: Promise<unknown>) {
@@ -52,6 +74,11 @@ describe('runAfterMarketFetch pipeline integration', () => {
     await pipelineJob;
 
     expect(pipelineSpy).toHaveBeenCalledWith(env, {});
+    expect(candidateSpy).toHaveBeenCalledWith(env);
+    expect(callOrder).toEqual(['ingest', 'candidate']);
+    expect(consoleLogSpy).toHaveBeenCalledWith(
+      '[after-market] candidate pipeline: scored=7 add=2 remove=1',
+    );
 
     const row = await env.DB.prepare(
       `SELECT clusters_formed, entity_resolution_hit_rate, llm_calls_deepseek

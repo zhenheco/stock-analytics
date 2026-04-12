@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { runCandidatePipeline } from '../candidate/pipeline';
 import { fetchSymbolDaily } from '../ingest/finmind';
 import { runIngestPipeline } from '../ingest/pipeline';
 import { insertPriceRows } from '../db/client';
@@ -59,6 +60,11 @@ export async function runAfterMarketFetch(
           result.summary.processed,
         )
         .run();
+
+      const candidateResult = await runCandidatePipeline(env);
+      console.log(
+        `[after-market] candidate pipeline: scored=${candidateResult.candidatesScored} add=${candidateResult.addSuggested} remove=${candidateResult.removeSuggested}`,
+      );
     } catch (err) {
       console.error('after-market ingest pipeline failed:', err);
     }
