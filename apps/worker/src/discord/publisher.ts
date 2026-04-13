@@ -67,47 +67,53 @@ function buildEmbed(
   const evidencePosts: EvidencePost[] = rec.evidence_posts
     ? (JSON.parse(rec.evidence_posts) as EvidencePost[])
     : [];
-  const triggeredSignals: string[] = rec.triggered_signals
-    ? (JSON.parse(rec.triggered_signals) as string[])
-    : [];
+
+  const hasPriceTarget = rec.action === 'buy' || rec.action === 'sell';
+
+  const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
+
+  if (hasPriceTarget) {
+    fields.push(
+      {
+        name: '建議區間',
+        value: `${rec.entry_low ?? '—'} ~ ${rec.entry_high ?? '—'}`,
+        inline: true,
+      },
+      { name: '停利', value: `${rec.take_profit ?? '—'}`, inline: true },
+      { name: '停損', value: `${rec.stop_loss ?? '—'}`, inline: true },
+    );
+  }
+
+  if (rec.operation) {
+    fields.push({ name: '操作方式', value: rec.operation });
+  }
+
+  fields.push({
+    name: '專家分析',
+    value: rec.reasoning ? rec.reasoning.slice(0, 300) : '分析資料不足',
+  });
+
+  if (risks.length > 0) {
+    fields.push({ name: '風險', value: risks.join('\n') });
+  }
+
+  fields.push({
+    name: '參考來源',
+    value:
+      evidencePosts.length > 0
+        ? evidencePosts
+            .slice(0, 5)
+            .map((p) => `[${p.source}](${p.url})`)
+            .join('\n')
+        : '暫無相關資料',
+  });
 
   return {
     embeds: [
       {
         title: `${rec.symbol} ${name} [${actionLabel(rec.action)}訊號 ${filledStars}${emptyStars}]`,
         color: actionColor(rec.action),
-        fields: [
-          {
-            name: '建議區間',
-            value: `${rec.entry_low ?? 'N/A'} ~ ${rec.entry_high ?? 'N/A'}`,
-            inline: true,
-          },
-          { name: '停利', value: `${rec.take_profit ?? 'N/A'}`, inline: true },
-          { name: '停損', value: `${rec.stop_loss ?? 'N/A'}`, inline: true },
-          { name: '操作方式', value: rec.operation ?? 'N/A' },
-          {
-            name: '觸發訊號',
-            value: triggeredSignals.length > 0 ? triggeredSignals.join(', ') : 'N/A',
-          },
-          {
-            name: 'LLM 分析',
-            value: rec.reasoning ? rec.reasoning.slice(0, 150) : 'N/A',
-          },
-          {
-            name: '風險',
-            value: risks.length > 0 ? risks.join('\n') : 'N/A',
-          },
-          {
-            name: '參考來源',
-            value:
-              evidencePosts.length > 0
-                ? evidencePosts
-                    .slice(0, 5)
-                    .map((p) => `[${p.source}](${p.url})`)
-                    .join('\n')
-                : 'N/A',
-          },
-        ],
+        fields,
         timestamp: new Date().toISOString(),
       },
     ],

@@ -44,22 +44,20 @@ describe('buildEmbed', () => {
     expect(embed.title).toContain('buy');
     expect(embed.color).toBe(0x00ff00); // buy = green
 
-    // Check fields
+    // Check fields — buy action shows price targets
     const fieldNames = embed.fields.map((f) => f.name);
     expect(fieldNames).toContain('建議區間');
     expect(fieldNames).toContain('停利');
     expect(fieldNames).toContain('停損');
     expect(fieldNames).toContain('操作方式');
-    expect(fieldNames).toContain('觸發訊號');
-    expect(fieldNames).toContain('LLM 分析');
+    expect(fieldNames).toContain('專家分析');
     expect(fieldNames).toContain('風險');
     expect(fieldNames).toContain('參考來源');
+    expect(fieldNames).not.toContain('觸發訊號');
+    expect(fieldNames).not.toContain('LLM 分析');
 
     const rangeField = embed.fields.find((f) => f.name === '建議區間')!;
     expect(rangeField.value).toBe('800 ~ 820');
-
-    const signalsField = embed.fields.find((f) => f.name === '觸發訊號')!;
-    expect(signalsField.value).toContain('macd_golden_cross');
 
     const evidenceField = embed.fields.find((f) => f.name === '參考來源')!;
     expect(evidenceField.value).toContain('[ptt](https://ptt.cc/1)');
@@ -93,24 +91,33 @@ describe('buildEmbed', () => {
     expect(payload.embeds[0]!.color).toBe(0xffaa00);
   });
 
-  it('handles null values gracefully', () => {
-    const nullRec: RecommendationRow = {
+  it('hides price fields for watch action', () => {
+    const watchRec: RecommendationRow = {
       ...MOCK_REC,
+      action: 'watch',
       entry_low: null,
       entry_high: null,
       take_profit: null,
       stop_loss: null,
       operation: null,
-      reasoning: null,
+      reasoning: '觀望中，等待更多確認訊號',
       risks: null,
       evidence_posts: null,
       triggered_signals: null,
     };
-    const payload = buildEmbed(nullRec, '台積電') as {
+    const payload = buildEmbed(watchRec, '台積電') as {
       embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
     };
-    const rangeField = payload.embeds[0]!.fields.find((f) => f.name === '建議區間')!;
-    expect(rangeField.value).toBe('N/A ~ N/A');
+    const fieldNames = payload.embeds[0]!.fields.map((f) => f.name);
+    expect(fieldNames).not.toContain('建議區間');
+    expect(fieldNames).not.toContain('停利');
+    expect(fieldNames).not.toContain('停損');
+    expect(fieldNames).not.toContain('操作方式');
+    expect(fieldNames).toContain('專家分析');
+    expect(fieldNames).toContain('參考來源');
+
+    const evidenceField = payload.embeds[0]!.fields.find((f) => f.name === '參考來源')!;
+    expect(evidenceField.value).toBe('暫無相關資料');
   });
 });
 

@@ -149,17 +149,19 @@ export async function runLlmPipeline(
     similarCases,
   );
 
-  // 7. Collect evidence_posts
+  // 7. Collect evidence_posts (search 7d window for better coverage)
+  const evidenceWindow = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+
   const evidencePosts = await env.DB.prepare(
-    `SELECT source, url FROM raw_posts WHERE mentioned_symbols LIKE ? AND scraped_at > ? LIMIT 5`,
+    `SELECT source, url FROM raw_posts WHERE mentioned_symbols LIKE ? AND scraped_at > ? ORDER BY scraped_at DESC LIMIT 5`,
   )
-    .bind(`%"${symbol}"%`, twentyFourHoursAgo)
+    .bind(`%"${symbol}"%`, evidenceWindow)
     .all<{ source: string; url: string }>();
 
   const evidenceNews = await env.DB.prepare(
-    `SELECT source, url FROM raw_news WHERE related_tw_symbols LIKE ? AND scraped_at > ? LIMIT 5`,
+    `SELECT source, url FROM raw_news WHERE related_tw_symbols LIKE ? AND scraped_at > ? ORDER BY scraped_at DESC LIMIT 5`,
   )
-    .bind(`%"${symbol}"%`, twentyFourHoursAgo)
+    .bind(`%"${symbol}"%`, evidenceWindow)
     .all<{ source: string; url: string }>();
 
   const evidenceAll = [
