@@ -1,5 +1,6 @@
 import type { Env } from '../env';
 import { verifyAdminAuth } from './admin';
+import { runOnboardingAnalysis } from '../onboarding';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 
@@ -50,6 +51,7 @@ function symbolFrom(request: Request): string {
 export async function handleAdminWatchlistAdd(
   request: Request,
   env: Env,
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   if (!verifyAdminAuth(request, env.ADMIN_BEARER_TOKEN)) {
     return unauthorized();
@@ -98,6 +100,14 @@ export async function handleAdminWatchlistAdd(
   )
     .bind(symbol, reason)
     .run();
+
+  if (ctx && !existing) {
+    ctx.waitUntil(
+      runOnboardingAnalysis(env, symbol).catch((err) => {
+        console.error(`[onboarding] ${symbol} failed:`, err);
+      }),
+    );
+  }
 
   return new Response(
     JSON.stringify({

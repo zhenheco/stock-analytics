@@ -1,5 +1,6 @@
 import type { Env } from '../env';
 import { approveWeightProposals, rejectWeightProposals } from '../review/approval';
+import { runOnboardingAnalysis } from '../onboarding';
 
 interface CommandOption {
   name: string;
@@ -43,19 +44,20 @@ async function resolveSymbol(
 }
 
 async function processTrackCommand(
-  db: D1Database,
+  env: Env,
+  ctx: ExecutionContext,
   input: string,
 ): Promise<string> {
   if (!input) {
     return '請輸入股票代號或名稱，例如：`/track 2330` 或 `/track 台積電`';
   }
 
-  const resolved = await resolveSymbol(db, input);
+  const resolved = await resolveSymbol(env.DB, input);
   if (!resolved) {
     return `找不到「${input}」對應的股票，請確認代號或名稱是否正確。`;
   }
 
-  const existing = await db
+  const existing = await env.DB
     .prepare('SELECT symbol FROM watchlist WHERE symbol = ?')
     .bind(resolved.symbol)
     .first<{ symbol: string }>();
@@ -64,7 +66,7 @@ async function processTrackCommand(
     return `${resolved.symbol} ${resolved.name} 已在追蹤清單中。`;
   }
 
-  await db
+  await env.DB
     .prepare(
       `INSERT OR IGNORE INTO watchlist (symbol, name, is_pinned, confidence, added_reason_code, last_evidence_at)
        VALUES (?, ?, 0, 0.5, 'discord_track', CURRENT_TIMESTAMP)`,
@@ -72,7 +74,7 @@ async function processTrackCommand(
     .bind(resolved.symbol, resolved.name)
     .run();
 
-  await db
+  await env.DB
     .prepare(
       `INSERT INTO decision_log (symbol, action, reason_code, actor)
        VALUES (?, 'add', 'discord_track', 'discord')`,
@@ -80,7 +82,13 @@ async function processTrackCommand(
     .bind(resolved.symbol)
     .run();
 
-  return `✅ 已將 **${resolved.symbol} ${resolved.name}** 加入追蹤清單！`;
+  ctx.waitUntil(
+    runOnboardingAnalysis(env, resolved.symbol).catch((err) => {
+      console.error(`[onboarding] ${resolved.symbol} failed:`, err);
+    }),
+  );
+
+  return `✅ 已將 **${resolved.symbol} ${resolved.name}** 加入追蹤清單！稍後會在頻道發布首份分析。`;
 }
 
 function hexToBuffer(hex: string): ArrayBuffer {
@@ -213,7 +221,7 @@ export async function handleInteraction(
     if (commandName === 'track') {
       const stockInput =
         interaction.data?.options?.find((o) => o.name === 'stock')?.value ?? '';
-      const message = await processTrackCommand(env.DB, String(stockInput));
+      const message = await processTrackCommand(env, ctx, String(stockInput));
       return Response.json({
         type: 4,
         data: { content: message },

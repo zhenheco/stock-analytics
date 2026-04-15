@@ -55,7 +55,7 @@ export async function route(
     return handleAdminDigestSend(request, env);
   }
   if (url.pathname === '/admin/watchlist/add' && request.method === 'POST') {
-    return handleAdminWatchlistAdd(request, env);
+    return handleAdminWatchlistAdd(request, env, ctx);
   }
   if (url.pathname === '/admin/watchlist/remove' && request.method === 'POST') {
     return handleAdminWatchlistRemove(request, env);
