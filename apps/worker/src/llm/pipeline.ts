@@ -57,6 +57,7 @@ export async function runLlmPipeline(
   symbol: string,
   signals: SignalResult[],
   totalScore: number,
+  session: 'pre_market' | 'post_market',
 ): Promise<void> {
   // 1. Get symbol name from watchlist
   const watchlistRow = await env.DB.prepare(
@@ -169,11 +170,7 @@ export async function runLlmPipeline(
     ...evidenceNews.results.map((n) => ({ source: n.source, url: n.url })),
   ];
 
-  // 8. Determine session based on current hour (UTC)
-  const hour = new Date().getUTCHours();
-  const session = hour < 12 ? 'pre_market' : 'post_market';
-
-  // 9. Write to recommendations table
+  // 8. Write to recommendations table (session passed in by caller)
   await env.DB.prepare(
     `INSERT INTO recommendations (symbol, session, action, star_rating, entry_low, entry_high,
       take_profit, stop_loss, operation, reasoning, risks, evidence_posts, triggered_signals, total_score)

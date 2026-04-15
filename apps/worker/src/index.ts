@@ -34,7 +34,7 @@ export default {
           const totalScore = signals.results.reduce(
             (sum, s) => sum + (s.weighted_value as number), 0,
           );
-          await runLlmPipeline(env, symbol, signals.results as Array<{signal_key: string; raw_value: number; weighted_value: number}>, totalScore);
+          await runLlmPipeline(env, symbol, signals.results as Array<{signal_key: string; raw_value: number; weighted_value: number}>, totalScore, 'pre_market');
         }
       })());
     }
@@ -61,7 +61,7 @@ export default {
           const totalScore = signals.results.reduce(
             (sum, s) => sum + (s.weighted_value as number), 0,
           );
-          await runLlmPipeline(env, symbol, signals.results as Array<{signal_key: string; raw_value: number; weighted_value: number}>, totalScore);
+          await runLlmPipeline(env, symbol, signals.results as Array<{signal_key: string; raw_value: number; weighted_value: number}>, totalScore, 'post_market');
         }
       })());
     }
