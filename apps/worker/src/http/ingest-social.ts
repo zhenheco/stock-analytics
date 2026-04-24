@@ -4,6 +4,8 @@ import { insertRawPosts } from '../db/client';
 import { startJob, finishJob } from '../lib/job-logger';
 import type { NormalizedPost } from '../ingest/types';
 
+// @deprecated 2026-04-24 Threads/Dcard/CMoney scrapers 已下架（目標網站改版/反爬 403/登入牆）。
+// 此 endpoint 暫留作為未來 PTT / RSS / 其他社群訊號的 ingestion 通道。
 export async function handleIngestSocial(
   request: Request,
   env: Env,

@@ -18,8 +18,7 @@
 - **Language**: TypeScript strict mode + `noUncheckedIndexedAccess`
 - **Package manager**: pnpm 9.12.0 (workspaces)
 - **Monorepo layout**:
-  - `apps/worker/` — Cloudflare Worker
-  - `apps/scrapers/` — Playwright scrapers (跑在 GitHub Actions)
+  - `apps/worker/` — Cloudflare Worker（唯一 app；`apps/scrapers/` 已於 2026-04-24 下架）
 - **Test framework**: Vitest 2.1.x + `@cloudflare/vitest-pool-workers`
   - ⚠️ Pool-workers 只在 ASCII 路徑可用（見 §Gotchas）
 - **Typecheck**: `tsc --noEmit`
@@ -31,12 +30,11 @@ Stored via `printf "%s" "$VAR" | npx wrangler secret put NAME`（防 `\n` 污染
 - `ALPHAVANTAGE_KEY` — news sentiment (free tier 25/day)
 - `DISCORD_BOT_TOKEN` / `DISCORD_WEBHOOK_URL` / `DISCORD_PUBLIC_KEY` / `DISCORD_CHANNEL_ID`
 - `ANTHROPIC_API_KEY` — Claude (Haiku 清洗 + Sonnet 分析)
-- `INGEST_WEBHOOK_TOKEN` — HMAC-SHA256 shared secret with GitHub Actions scrapers
+- `INGEST_WEBHOOK_TOKEN` — HMAC-SHA256 shared secret for `/ingest/social`（暫留：scrapers 已下架，endpoint 保留供未來 ingestion 重建）
 
-## Third-party Scraper Dependencies
-- **GitHub Actions** 跑 Playwright 抓 Threads / Dcard / CMoney（每 2h）
-- 抓完 POST 到 Workers `/ingest/social` (HMAC 驗證)
+## Data Sources
 - **Workers 裡直接抓**：PTT (HTML)、FinMind、Finnhub、Alpha Vantage、RSS (Reuters/CNBC/Yahoo)
+- **已下架（2026-04-24）**：Threads / Dcard / CMoney 社群爬蟲（目標網站全面反爬：Dcard CF 403、CMoney URL 404、Threads 強制登入）。原 `.github/workflows/scrape-social.yml` 與 `apps/scrapers/` 已刪除。Worker 的 `/ingest/social` endpoint 暫留供未來 ingestion 通道重建。
 
 ## Key Architectural Decisions
 - **不用 Durable Objects**：單用戶不需要
@@ -56,7 +54,7 @@ stock-analytics/
 ├── docs/superpowers/
 │   ├── specs/2026-04-10-tw-stock-assistant-design.md
 │   └── plans/2026-04-10-phase1-data-collection.md
-├── apps/worker/
+├── apps/worker/                          # 唯一 app
 │   ├── migrations/0001_init_schema.sql (13 tables)
 │   ├── src/
 │   │   ├── index.ts (fetch + scheduled handlers, 目前是 skeleton)
