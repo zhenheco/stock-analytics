@@ -24,7 +24,7 @@ describe('computeRuleScores', () => {
         `INSERT INTO sensitive_factor_mapping (factor_key, symbol, direction, order_of_effect, confidence, source) VALUES ('ai_server_capex','2317','positive',2,0.6,'llm_seed')`,
       ),
       env.DB.prepare(
-        `INSERT INTO event_clusters (id, cluster_key, title, importance, mention_count, source_diversity, first_seen_at, last_seen_at, affected_factors, summarized_at) VALUES ('c1','k1','Nvidia AI 擴張',7,3,2,'2026-04-12T08:00:00Z','2026-04-12T12:00:00Z','["ai_server_capex"]',datetime('now'))`,
+        `INSERT INTO event_clusters (id, cluster_key, title, importance, mention_count, source_diversity, first_seen_at, last_seen_at, affected_factors, summarized_at) VALUES ('c1','k1','Nvidia AI 擴張',7,3,2,datetime('now','-6 hours'),datetime('now','-2 hours'),'["ai_server_capex"]',datetime('now'))`,
       ),
     ]);
   });
@@ -46,7 +46,7 @@ describe('computeRuleScores', () => {
   it('skips clusters outside window', async () => {
     await env.DB
       .prepare(
-        `INSERT INTO event_clusters (id, cluster_key, title, importance, mention_count, source_diversity, first_seen_at, last_seen_at, affected_factors, summarized_at) VALUES ('c_old','k2','Old event',8,1,1,'2026-04-01T00:00:00Z','2026-04-01T00:00:00Z','["ai_server_capex"]',datetime('now'))`,
+        `INSERT INTO event_clusters (id, cluster_key, title, importance, mention_count, source_diversity, first_seen_at, last_seen_at, affected_factors, summarized_at) VALUES ('c_old','k2','Old event',8,1,1,datetime('now','-48 hours'),datetime('now','-48 hours'),'["ai_server_capex"]',datetime('now'))`,
       )
       .run();
 

@@ -25,7 +25,7 @@ describe('runCandidatePipeline', () => {
         `INSERT INTO stock_aliases (alias, symbol, alias_type) VALUES ('台積電','2330','name')`,
       ),
       env.DB.prepare(
-        `INSERT INTO event_clusters (id, cluster_key, title, summary, importance, mention_count, source_diversity, first_seen_at, last_seen_at, affected_factors, summarized_at) VALUES ('c1','k','AI capex 擴張','AI伺服器擴張台積電受惠',7,3,2,'2026-04-12T08:00:00Z','2026-04-12T12:00:00Z','["ai_server_capex"]',datetime('now'))`,
+        `INSERT INTO event_clusters (id, cluster_key, title, summary, importance, mention_count, source_diversity, first_seen_at, last_seen_at, affected_factors, summarized_at) VALUES ('c1','k','AI capex 擴張','AI伺服器擴張台積電受惠',7,3,2,datetime('now','-6 hours'),datetime('now','-2 hours'),'["ai_server_capex"]',datetime('now'))`,
       ),
     ]);
   });

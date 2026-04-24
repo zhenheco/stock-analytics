@@ -86,10 +86,10 @@ describe('runIngestPipeline (end-to-end, LLM mocked)', () => {
     `);
     await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO raw_news (source, url, title, published_at) VALUES ('t', 'u10', '台積電財報利多', '2026-04-12T00:00:00Z')`,
+        `INSERT INTO raw_news (source, url, title, published_at) VALUES ('t', 'u10', '台積電財報利多', datetime('now','-2 hours'))`,
       ),
       env.DB.prepare(
-        `INSERT INTO raw_news (source, url, title, published_at) VALUES ('t', 'u11', '台積電財報利多', '2026-04-12T01:00:00Z')`,
+        `INSERT INTO raw_news (source, url, title, published_at) VALUES ('t', 'u11', '台積電財報利多', datetime('now','-1 hour'))`,
       ),
     ]);
 

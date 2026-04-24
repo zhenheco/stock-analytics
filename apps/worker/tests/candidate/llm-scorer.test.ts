@@ -20,7 +20,7 @@ describe('computeLlmScores', () => {
         `INSERT INTO stock_aliases (alias, symbol, alias_type) VALUES ('TSMC','2330','en')`,
       ),
       env.DB.prepare(
-        `INSERT INTO event_clusters (id, cluster_key, title, summary, importance, mention_count, source_diversity, first_seen_at, last_seen_at, summarized_at) VALUES ('c1','k','TSMC Q1 營收創高','TSMC reported record Q1 revenue driven by AI chip demand',7,3,2,'2026-04-12T08:00:00Z','2026-04-12T12:00:00Z',datetime('now'))`,
+        `INSERT INTO event_clusters (id, cluster_key, title, summary, importance, mention_count, source_diversity, first_seen_at, last_seen_at, summarized_at) VALUES ('c1','k','TSMC Q1 營收創高','TSMC reported record Q1 revenue driven by AI chip demand',7,3,2,datetime('now','-6 hours'),datetime('now','-2 hours'),datetime('now'))`,
       ),
     ]);
   });
