@@ -36,11 +36,13 @@ describe('runCandidatePipeline', () => {
     expect(res.candidatesScored).toBeGreaterThanOrEqual(1);
 
     const rows = await env.DB.prepare(
-      `SELECT symbol, total_score, rule_score FROM candidates`,
+      `SELECT symbol, total_score, rule_score, status, theme_tag FROM candidates`,
     ).all<{
       symbol: string;
       total_score: number;
       rule_score: number;
+      status: string;
+      theme_tag: string | null;
     }>();
 
     expect(rows.results.length).toBeGreaterThanOrEqual(1);
@@ -48,6 +50,8 @@ describe('runCandidatePipeline', () => {
     expect(c2330).toBeDefined();
     expect(c2330?.total_score).toBeGreaterThan(0);
     expect(c2330?.rule_score).toBeGreaterThan(0);
+    expect(c2330?.status).toBe('pending');
+    expect(c2330?.theme_tag).toBe('ai_server_capex');
   });
 
   it('is idempotent per run_date (UPSERT)', async () => {

@@ -38,49 +38,56 @@ export async function runCandidatePipeline(
   const scored = combineScores(rule, stat, llm, tech, liquidity);
   const topCandidates = scored.slice(0, 50);
 
-  for (const candidate of topCandidates) {
-    await db
-      .prepare(
-        `INSERT INTO candidates (
-           symbol,
-           run_date,
-           total_score,
-           rule_score,
-           stat_score,
-           llm_score,
-           technical_score,
-           liquidity_score,
-           top_clusters,
-           top_factors,
-           confidence,
-           is_new_today
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-         ON CONFLICT(symbol, run_date) DO UPDATE SET
-           total_score = excluded.total_score,
-           rule_score = excluded.rule_score,
-           stat_score = excluded.stat_score,
-           llm_score = excluded.llm_score,
-           technical_score = excluded.technical_score,
-           liquidity_score = excluded.liquidity_score,
-           top_clusters = excluded.top_clusters,
-           top_factors = excluded.top_factors,
-           confidence = excluded.confidence,
-           is_new_today = excluded.is_new_today`,
-      )
-      .bind(
-        candidate.symbol,
-        runDate,
-        candidate.totalScore,
-        candidate.ruleScore,
-        candidate.statScore,
-        candidate.llmScore,
-        candidate.technicalScore,
-        candidate.liquidityScore,
-        JSON.stringify(candidate.topClusters),
-        JSON.stringify(candidate.topFactors),
-        Math.min(candidate.totalScore / 10, 1),
-      )
-      .run();
+  if (topCandidates.length > 0) {
+    await db.batch(
+      topCandidates.map((candidate) => db
+        .prepare(
+          `INSERT INTO candidates (
+             symbol,
+             run_date,
+             total_score,
+             rule_score,
+             stat_score,
+             llm_score,
+             technical_score,
+             liquidity_score,
+             top_clusters,
+             top_factors,
+             confidence,
+             theme_tag,
+             is_new_today,
+             status
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending')
+           ON CONFLICT(symbol, run_date) DO UPDATE SET
+             total_score = excluded.total_score,
+             rule_score = excluded.rule_score,
+             stat_score = excluded.stat_score,
+             llm_score = excluded.llm_score,
+             technical_score = excluded.technical_score,
+             liquidity_score = excluded.liquidity_score,
+             top_clusters = excluded.top_clusters,
+             top_factors = excluded.top_factors,
+             confidence = excluded.confidence,
+             theme_tag = excluded.theme_tag,
+             is_new_today = excluded.is_new_today,
+             status = excluded.status,
+             decided_at = NULL`,
+        )
+        .bind(
+          candidate.symbol,
+          runDate,
+          candidate.totalScore,
+          candidate.ruleScore,
+          candidate.statScore,
+          candidate.llmScore,
+          candidate.technicalScore,
+          candidate.liquidityScore,
+          JSON.stringify(candidate.topClusters),
+          JSON.stringify(candidate.topFactors),
+          Math.min(candidate.totalScore / 10, 1),
+          candidate.themeTag,
+        )),
+    );
   }
 
   const watchlist = await db

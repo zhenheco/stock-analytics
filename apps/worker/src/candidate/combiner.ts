@@ -14,6 +14,7 @@ export interface ScoredCandidate {
   llmScore: number;
   technicalScore: number;
   liquidityScore: number;
+  themeTag: string | null;
   topClusters: string[];
   topFactors: string[];
 }
@@ -69,6 +70,7 @@ export function combineScores(
       llmScore,
       technicalScore,
       liquidityScore,
+      themeTag: ruleEntry?.topFactors[0] ?? null,
       topClusters: ruleEntry?.topClusters ?? [],
       topFactors: ruleEntry?.topFactors ?? [],
     });

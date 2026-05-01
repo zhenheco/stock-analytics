@@ -21,6 +21,8 @@ crons = [
   "0 6 * * 1-5",
   "35 6 * * 1-5",
   "40 6 * * 1-5",
+  "0 16 * * *",
+  "*/5 1-5 * * 1-5",
   "0 12 * * SUN",
   "0 14 1 * *"
 ]
@@ -31,5 +33,7 @@ crons = [
 # 06:00 UTC = 14:00 TPE — post-market signal + LLM
 # 06:35 UTC = 14:35 TPE — Discord post-market publish
 # 06:40 UTC = 14:40 TPE — simulation engine
+# 16:00 UTC = next-day 00:00 TPE — expire stale pending candidates
+# 01:00-05:59 UTC Mon-Fri ≈ 09:00-13:59 TPE — paper stop-loss / take-profit scan
 # 12:00 UTC Sunday = 20:00 TPE — weight review
 # 14:00 UTC day-of-month 1 = 22:00 TPE — universe monthly refresh

@@ -1,18 +1,9 @@
 import type { Env } from '../env';
 import { verifyAdminAuth } from './admin';
 import { runOnboardingAnalysis } from '../onboarding';
+import { WATCHLIST_REMOVE_REASON_CODES } from '../discord/candidate-actions';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
-
-const ALLOWED_REMOVE_REASON_CODES = new Set([
-  'too_early',
-  'not_relevant',
-  'already_priced_in',
-  'low_liquidity',
-  'theme_duplicate',
-  'no_confidence',
-  'manual_remove',
-]);
 
 interface UniverseRow {
   symbol: string;
@@ -139,7 +130,7 @@ export async function handleAdminWatchlistRemove(
   if (!reasonCode) {
     return badRequest('reason_code is required');
   }
-  if (!ALLOWED_REMOVE_REASON_CODES.has(reasonCode)) {
+  if (!WATCHLIST_REMOVE_REASON_CODES.has(reasonCode)) {
     return badRequest(`invalid reason_code: ${reasonCode}`);
   }
 
@@ -198,4 +189,4 @@ export async function handleAdminWatchlistList(
   );
 }
 
-export { ALLOWED_REMOVE_REASON_CODES };
+export { WATCHLIST_REMOVE_REASON_CODES as ALLOWED_REMOVE_REASON_CODES };

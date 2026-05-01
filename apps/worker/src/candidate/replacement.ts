@@ -1,4 +1,5 @@
 import type { ScoredCandidate } from './combiner';
+import { normalizeThemeTag } from '../discord/candidate-actions';
 
 export interface PolicyConfig {
   maxSlots: number;
@@ -50,9 +51,24 @@ export function applyReplacementPolicy(
   const currentSize = watchlist.length - removeList.length;
   const availableSlots = Math.max(0, policy.maxSlots - currentSize);
   const maxToAdd = Math.min(policy.dailyMaxNew, availableSlots);
+  const removalSymbols = new Set(removeList.map((entry) => entry.symbol));
+  const watchlistAfterRemoval = watchlist.filter((entry) => !removalSymbols.has(entry.symbol));
+  const themeSeatCounts = new Map<string, number>();
+
+  for (const entry of watchlistAfterRemoval) {
+    const themeKey = normalizeThemeTag(entry.themeTag);
+    themeSeatCounts.set(themeKey, (themeSeatCounts.get(themeKey) ?? 0) + 1);
+  }
 
   const addList = candidates
-    .filter((candidate) => !watchlistSymbols.has(candidate.symbol))
+    .filter((candidate) => {
+      if (watchlistSymbols.has(candidate.symbol)) {
+        return false;
+      }
+
+      const themeKey = normalizeThemeTag(candidate.themeTag);
+      return (themeSeatCounts.get(themeKey) ?? 0) < policy.perThemeMax;
+    })
     .slice(0, maxToAdd);
 
   return { addList, removeList };

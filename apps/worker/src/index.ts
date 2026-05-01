@@ -8,6 +8,8 @@ import { publishRecommendations } from './discord/publisher';
 import { runSimulationEngine } from './simulation/engine';
 import { runWeightReview } from './review/engine';
 import { runRefreshUniverse } from './crons/refresh-universe';
+import { expirePendingCandidates } from './crons/expire-pending';
+import { runStopLossTakeProfit } from './crons/stop-loss-take-profit';
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -74,6 +76,16 @@ export default {
     // 06:40 UTC = 14:40 TPE — simulation engine
     if (event.cron === '40 6 * * 1-5') {
       ctx.waitUntil(runSimulationEngine(env));
+    }
+
+    // 16:00 UTC = 次日 00:00 TPE — expire stale pending candidate actions
+    if (event.cron === '0 16 * * *') {
+      ctx.waitUntil(expirePendingCandidates(env));
+    }
+
+    // 01:00-05:59 UTC Mon-Fri ≈ 09:00-13:59 TPE — paper stop-loss / take-profit scan
+    if (event.cron === '*/5 1-5 * * 1-5') {
+      ctx.waitUntil(runStopLossTakeProfit(env));
     }
 
     // 12:00 UTC Sunday = 20:00 TPE — weight review
