@@ -11,7 +11,6 @@ export interface Env {
   // LLM via Cloudflare AI Gateway (compat endpoint, BYOK)
   AI_GATEWAY_URL: string;      // full URL: https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat/chat/completions
   CF_AIG_TOKEN: string;        // cf-aig-authorization token (Authenticated Gateway mode)
-  ANTHROPIC_API_KEY: string;
 
   // Discord
   DISCORD_BOT_TOKEN: string;

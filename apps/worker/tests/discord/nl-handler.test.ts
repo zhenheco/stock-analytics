@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from 'cloudflare:test';
 import { applyAllMigrations } from '../apply-migrations';
 import * as router from '../../src/llm/haiku-router';
@@ -23,8 +23,21 @@ function buildExecutionContext() {
   };
 }
 
+function mockRouterResponse(payload: router.HaikuRouterResult): Response {
+  return new Response(
+    JSON.stringify({
+      choices: [{ message: { content: JSON.stringify(payload) } }],
+      model: 'deepseek/deepseek-chat',
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  );
+}
+
 describe('handleAskCommand', () => {
+  let originalFetch: typeof globalThis.fetch;
+
   beforeEach(async () => {
+    originalFetch = globalThis.fetch;
     await applyAllMigrations(env.DB);
     vi.restoreAllMocks();
     await env.DB.exec(`
@@ -52,17 +65,40 @@ describe('handleAskCommand', () => {
     vi.spyOn(onboarding, 'runOnboardingAnalysis').mockResolvedValue();
   });
 
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
   it('falls back on low confidence and leaves executed=0', async () => {
-    vi.spyOn(router, 'parseNlIntent').mockResolvedValue({
-      intent: 'track',
-      args: { symbol: '2330' },
-      confidence: 0.69,
-      ambiguity_note: '不夠確定',
-    });
+    let capturedUrl = '';
+    let capturedBody = '';
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      capturedBody = (init?.body as string) ?? '';
+      return mockRouterResponse({
+        intent: 'track',
+        args: { symbol: '2330' },
+        confidence: 0.69,
+        ambiguity_note: '不夠確定',
+      });
+    };
     const { ctx } = buildExecutionContext();
 
     const result = await handleAskCommand(env, ctx, 'user-low', '幫我關注 2330');
 
+    expect(capturedUrl).toBe(env.AI_GATEWAY_URL);
+    const body = JSON.parse(capturedBody) as {
+      model: string;
+      response_format: { type: string };
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(body.model).toBe('deepseek/deepseek-chat');
+    expect(body.response_format).toEqual({ type: 'json_object' });
+    expect(body.messages[0]).toEqual({
+      role: 'system',
+      content: '你是結構化 JSON 路由器。只輸出單一 JSON 物件。',
+    });
+    expect(body.messages[1]?.content).toContain('幫我關注 2330');
     expect(result.content).toContain('沒聽懂，請打 slash 例如 /track 2330');
     expect(result.content).toContain(DISCORD_REPLY_DISCLAIMER);
     expect(result.components).toBeUndefined();

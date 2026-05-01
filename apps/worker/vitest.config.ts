@@ -17,7 +17,6 @@ export default defineWorkersConfig({
             ALPHAVANTAGE_KEY: 'test-alphavantage-key',
             AI_GATEWAY_URL: 'https://gateway.ai.cloudflare.com/v1/test/test/compat/chat/completions',
             CF_AIG_TOKEN: 'test-cf-aig-token',
-            ANTHROPIC_API_KEY: 'test-anthropic-api-key',
             DISCORD_BOT_TOKEN: 'test-discord-bot-token',
             DISCORD_WEBHOOK_URL: 'https://discord.com/api/webhooks/test/token',
             DISCORD_PUBLIC_KEY: 'test-discord-public-key',

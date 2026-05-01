@@ -1,6 +1,6 @@
 import type { Env } from '../env';
 
-export const HAIKU_ROUTER_PROMPT_VERSION = 'nl_router_v1';
+export const HAIKU_ROUTER_PROMPT_VERSION = 'nl_router_v2_aig_deepseek';
 export const ALLOWED_NL_INTENTS = [
   'track',
   'untrack',
@@ -21,10 +21,11 @@ export interface HaikuRouterResult {
   ambiguity_note?: string;
 }
 
-interface AnthropicMessageResponse {
-  content?: Array<{
-    type?: string;
-    text?: string;
+interface OpenAiCompatResponse {
+  choices?: Array<{
+    message?: {
+      content?: string;
+    };
   }>;
   error?: {
     message?: string;
@@ -103,19 +104,22 @@ export async function parseNlIntent(
   rawMessage: string,
   userId: string,
 ): Promise<HaikuRouterResult> {
-  const response = await fetch('https://api.anthropic.com/v1/messages', {
+  const response = await fetch(env.AI_GATEWAY_URL, {
     method: 'POST',
     headers: {
+      'cf-aig-authorization': `Bearer ${env.CF_AIG_TOKEN}`,
       'content-type': 'application/json',
-      'x-api-key': env.ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify({
-      model: 'claude-haiku-4-5',
-      max_tokens: 300,
-      temperature: 0,
-      system: '你是結構化 JSON 路由器。只輸出單一 JSON 物件。',
+      model: 'deepseek/deepseek-chat',
+      max_tokens: 512,
+      temperature: 0.2,
+      response_format: { type: 'json_object' },
       messages: [
+        {
+          role: 'system',
+          content: '你是結構化 JSON 路由器。只輸出單一 JSON 物件。',
+        },
         {
           role: 'user',
           content: buildRouterPrompt(rawMessage, userId),
@@ -126,16 +130,14 @@ export async function parseNlIntent(
 
   if (!response.ok) {
     const body = (await response.text()).slice(0, 500);
-    throw new Error(`Anthropic API error ${response.status}: ${body}`);
+    throw new Error(`DeepSeek API error ${response.status}: ${body}`);
   }
 
-  const payload = (await response.json()) as AnthropicMessageResponse;
-  const text = payload.content
-    ?.find((block) => block.type === 'text' && typeof block.text === 'string')
-    ?.text;
+  const payload = (await response.json()) as OpenAiCompatResponse;
+  const text = payload.choices?.[0]?.message?.content;
 
   if (!text) {
-    throw new Error(payload.error?.message ?? 'Anthropic response missing text content');
+    throw new Error(payload.error?.message ?? 'DeepSeek response missing text content');
   }
 
   return parseRouterResponse(text);
