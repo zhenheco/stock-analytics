@@ -258,4 +258,212 @@ describe('paper trading slash interactions', () => {
     expect(body.data.content).toContain('當前未實現');
     expect(body.data.content).toContain(DISCORD_REPLY_DISCLAIMER);
   });
+
+  it('/reset-paper requires two confirmations before clearing user paper data', async () => {
+    await executePaperBuy(env, {
+      userId: 'discord-user-1',
+      symbol: '2330',
+      qty: 100,
+      price: 100,
+      source: 'slash',
+    });
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchMock;
+    const { pending, ctx } = buildExecutionContext();
+
+    const response = await handleInteraction(
+      buildInteractionRequest({
+        type: 2,
+        member: { user: { id: 'discord-user-1' } },
+        data: {
+          name: 'reset-paper',
+          options: [],
+        },
+      }),
+      env,
+      ctx,
+    );
+
+    const slashBody = await response.json() as {
+      type: number;
+      data: { content: string; components?: Array<{ components: Array<{ custom_id: string }> }> };
+    };
+    expect(slashBody.type).toBe(4);
+    expect(slashBody.data.content).toContain('模擬帳戶重設確認');
+    const firstConfirmCustomId = slashBody.data.components?.[0]?.components[0]?.custom_id;
+    expect(firstConfirmCustomId).toMatch(/^paper_confirm_\d+$/);
+
+    await handleInteraction(
+      buildInteractionRequest({
+        type: 3,
+        application_id: 'app-reset-1',
+        token: 'token-reset-1',
+        member: { user: { id: 'discord-user-1' } },
+        data: { custom_id: firstConfirmCustomId },
+      }),
+      env,
+      ctx,
+    );
+    await Promise.allSettled(pending);
+
+    const stillHasPosition = await env.DB
+      .prepare(`SELECT qty FROM paper_positions WHERE user_id = 'discord-user-1' AND symbol = '2330'`)
+      .first<{ qty: number }>();
+    expect(stillHasPosition?.qty).toBe(100);
+
+    const firstPatchPayload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      content: string;
+      components: Array<{ components: Array<{ custom_id: string }> }>;
+    };
+    expect(firstPatchPayload.content).toContain('最後確認');
+    const secondConfirmCustomId = firstPatchPayload.components[0]!.components[0]!.custom_id;
+    expect(secondConfirmCustomId).toMatch(/^paper_confirm_\d+$/);
+
+    await handleInteraction(
+      buildInteractionRequest({
+        type: 3,
+        application_id: 'app-reset-2',
+        token: 'token-reset-2',
+        member: { user: { id: 'discord-user-1' } },
+        data: { custom_id: secondConfirmCustomId },
+      }),
+      env,
+      ctx,
+    );
+    await Promise.allSettled(pending);
+
+    const position = await env.DB
+      .prepare(`SELECT symbol FROM paper_positions WHERE user_id = 'discord-user-1'`)
+      .first<{ symbol: string }>();
+    expect(position).toBeNull();
+    const txCount = await env.DB
+      .prepare(`SELECT COUNT(*) AS count FROM paper_transactions WHERE user_id = 'discord-user-1'`)
+      .first<{ count: number }>();
+    expect(txCount?.count).toBe(0);
+    const account = await env.DB
+      .prepare(
+        `SELECT cash_balance, equity_value, realized_pnl_total, initial_capital
+         FROM paper_account
+         WHERE user_id = 'discord-user-1'`,
+      )
+      .first<{
+        cash_balance: number;
+        equity_value: number;
+        realized_pnl_total: number;
+        initial_capital: number;
+      }>();
+    expect(account).toEqual({
+      cash_balance: 1000000,
+      equity_value: 1000000,
+      realized_pnl_total: 0,
+      initial_capital: 1000000,
+    });
+
+    const secondPatchPayload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body ?? '{}')) as {
+      content: string;
+    };
+    expect(secondPatchPayload.content).toContain('已重設模擬帳戶');
+    expect(secondPatchPayload.content).toContain(DISCORD_REPLY_DISCLAIMER);
+  });
+
+  it('does not reset paper data when another user clicks the confirmation', async () => {
+    await executePaperBuy(env, {
+      userId: 'discord-user-1',
+      symbol: '2330',
+      qty: 100,
+      price: 100,
+      source: 'slash',
+    });
+    const setupContext = buildExecutionContext();
+
+    const response = await handleInteraction(
+      buildInteractionRequest({
+        type: 2,
+        member: { user: { id: 'discord-user-1' } },
+        data: {
+          name: 'reset-paper',
+          options: [],
+        },
+      }),
+      env,
+      setupContext.ctx,
+    );
+    const slashBody = await response.json() as {
+      data: { components?: Array<{ components: Array<{ custom_id: string }> }> };
+    };
+    const firstConfirmCustomId = slashBody.data.components?.[0]?.components[0]?.custom_id;
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchMock;
+    const otherUserContext = buildExecutionContext();
+
+    await handleInteraction(
+      buildInteractionRequest({
+        type: 3,
+        application_id: 'app-reset-other',
+        token: 'token-reset-other',
+        member: { user: { id: 'discord-user-2' } },
+        data: { custom_id: firstConfirmCustomId },
+      }),
+      env,
+      otherUserContext.ctx,
+    );
+    await Promise.allSettled(otherUserContext.pending);
+
+    const position = await env.DB
+      .prepare(`SELECT qty FROM paper_positions WHERE user_id = 'discord-user-1' AND symbol = '2330'`)
+      .first<{ qty: number }>();
+    expect(position?.qty).toBe(100);
+  });
+
+  it('does not reset paper data when reset confirmation is cancelled', async () => {
+    await executePaperBuy(env, {
+      userId: 'discord-user-1',
+      symbol: '2330',
+      qty: 100,
+      price: 100,
+      source: 'slash',
+    });
+    const { pending, ctx } = buildExecutionContext();
+
+    const response = await handleInteraction(
+      buildInteractionRequest({
+        type: 2,
+        member: { user: { id: 'discord-user-1' } },
+        data: {
+          name: 'reset-paper',
+          options: [],
+        },
+      }),
+      env,
+      ctx,
+    );
+    const slashBody = await response.json() as {
+      data: { components?: Array<{ components: Array<{ custom_id: string }> }> };
+    };
+    const cancelCustomId = slashBody.data.components?.[0]?.components[1]?.custom_id;
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchMock;
+
+    await handleInteraction(
+      buildInteractionRequest({
+        type: 3,
+        application_id: 'app-reset-cancel',
+        token: 'token-reset-cancel',
+        member: { user: { id: 'discord-user-1' } },
+        data: { custom_id: cancelCustomId },
+      }),
+      env,
+      ctx,
+    );
+    await Promise.allSettled(pending);
+
+    const position = await env.DB
+      .prepare(`SELECT qty FROM paper_positions WHERE user_id = 'discord-user-1' AND symbol = '2330'`)
+      .first<{ qty: number }>();
+    expect(position?.qty).toBe(100);
+    const patchPayload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      content: string;
+    };
+    expect(patchPayload.content).toContain('已取消模擬交易');
+  });
 });

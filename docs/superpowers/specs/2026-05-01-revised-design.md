@@ -362,6 +362,11 @@ export function validateNlIntent(parsed: unknown): { ok: true; data: NlIntent } 
 /pnl [period]
   - period: today | week | month | all（預設 today）
   - 從 paper_transactions 算實現損益 + 當前未實現
+
+/reset-paper
+  - 需要兩次確認
+  - 清除該 Discord user 的 paper_transactions / paper_positions
+  - 重設 paper_account 回 initial_capital
 ```
 
 ### 7.2 NL 對應（透過 §6 router）
@@ -453,7 +458,7 @@ export function validateNlIntent(parsed: unknown): { ok: true; data: NlIntent } 
 
 1. **Real trade 的 broker 欄位是否預先支援多券商**？v2 起步只支援 `manual`（純帳本）就夠，但 schema 要不要先留 broker 欄位避免後續 migration？→ **建議先留**
 2. **NL router 用單模型還是 model fallback**？Haiku 掛了要不要 fallback 到 Workers AI llama？→ **建議：Haiku 掛了直接退回「請打 slash」，不 fallback**（避免兩套品質不一致）
-3. **Paper trading 起始本金是否可重設**？/reset-paper 指令是否要加？→ **建議：加，但 confirm 兩次**
+3. **Paper trading 起始本金是否可重設**？→ `/reset-paper` 已實作，需兩次確認
 4. **是否要做模擬倉公開排行榜**？多人共用同一 Discord channel 的話可考慮 → **v3 評估**
 
 ---

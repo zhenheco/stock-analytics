@@ -157,6 +157,12 @@ curl -s -X PUT "$URL" \
           "required": false
         }
       ]
+    },
+    {
+      "name": "reset-paper",
+      "description": "重設模擬帳戶（需要兩次確認）",
+      "type": 1,
+      "options": []
     }
   ]' | python3 -m json.tool
 

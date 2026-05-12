@@ -14,6 +14,7 @@ import {
   handleLiquidateCommand,
   handlePnlCommand,
   handlePositionCommand,
+  handleResetPaperCommand,
   handleSellCommand,
   parsePaperPendingCustomId,
 } from './paper-trading';
@@ -729,11 +730,11 @@ async function processPaperPendingInteraction(
   }
 
   const userId = interaction.member?.user?.id ?? interaction.user?.id ?? 'discord';
-  const content = pendingAction.action === 'confirm'
+  const response = pendingAction.action === 'confirm'
     ? await executePendingPaperAction(env, pendingAction.pendingId, userId)
     : await cancelPendingPaperAction(env, pendingAction.pendingId, userId);
 
-  await editDeferredInteractionMessage(applicationId, interactionToken, content);
+  await editDeferredInteractionData(applicationId, interactionToken, response);
 }
 
 async function processButtonClick(
@@ -862,6 +863,11 @@ export async function handleInteraction(
 
     if (commandName === 'liquidate') {
       const response = await handleLiquidateCommand(env, userId, interaction.data?.options);
+      return Response.json({ type: 4, data: response });
+    }
+
+    if (commandName === 'reset-paper') {
+      const response = await handleResetPaperCommand(env, userId);
       return Response.json({ type: 4, data: response });
     }
 

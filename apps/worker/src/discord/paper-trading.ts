@@ -80,7 +80,20 @@ type PendingPaperPayload =
       userId: string;
       orders: PaperPendingOrder[];
       quoteDate: string;
+    }
+  | {
+      kind: 'reset_request';
+      userId: string;
+    }
+  | {
+      kind: 'reset_final';
+      userId: string;
     };
+
+type PaperActionResult = {
+  content: string;
+  components?: DiscordActionRow[];
+};
 
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
 
@@ -210,6 +223,13 @@ function parsePendingPaperPayload(payload: string): PendingPaperPayload {
     return parsed as PendingPaperPayload;
   }
 
+  if (parsed.kind === 'reset_request' || parsed.kind === 'reset_final') {
+    if (typeof parsed.userId !== 'string') {
+      throw new Error('pending paper reset payload is invalid');
+    }
+    return parsed as PendingPaperPayload;
+  }
+
   throw new Error('pending paper payload kind is invalid');
 }
 
@@ -255,7 +275,7 @@ async function loadLatestPriceOrThrow(
 async function createPendingPaperAction(
   env: Env,
   userId: string,
-  actionType: 'paper_buy' | 'paper_sell' | 'liquidate',
+  actionType: 'paper_buy' | 'paper_sell' | 'liquidate' | 'reset_paper',
   payload: PendingPaperPayload,
 ): Promise<number> {
   const expireHours = await loadButtonExpireHours(env.DB);
@@ -613,20 +633,20 @@ async function renderPnlMessage(
 async function executePendingPaperPayload(
   env: Env,
   payload: PendingPaperPayload,
-): Promise<string> {
+): Promise<PaperActionResult> {
   if (payload.kind === 'buy') {
     const result = await executePaperBuy(env, payload.request);
     if (!result.ok) {
       throw new Error(result.error ?? 'paper buy failed');
     }
 
-    return [
+    return { content: [
       `✅ 已模擬買進 ${payload.request.symbol} ${payload.symbolName}`,
       `成交股數：${payload.request.qty}`,
       `成交價：${formatMoney(payload.request.price)}`,
       `扣款後現金：${formatMoney(result.cashAfter)}`,
       `持倉：${result.positionAfter.qty} 股｜均價 ${formatMoney(result.positionAfter.avg_cost)}`,
-    ].join('\n');
+    ].join('\n') };
   }
 
   if (payload.kind === 'sell') {
@@ -635,7 +655,7 @@ async function executePendingPaperPayload(
       throw new Error(result.error ?? 'paper sell failed');
     }
 
-    return [
+    return { content: [
       `✅ 已模擬賣出 ${payload.request.symbol} ${payload.symbolName}`,
       `成交股數：${payload.request.qty}`,
       `成交價：${formatMoney(payload.request.price)}`,
@@ -644,7 +664,33 @@ async function executePendingPaperPayload(
       result.positionAfter
         ? `剩餘持倉：${result.positionAfter.qty} 股｜均價 ${formatMoney(result.positionAfter.avg_cost)}`
         : '剩餘持倉：0 股',
-    ].join('\n');
+    ].join('\n') };
+  }
+
+  if (payload.kind === 'reset_request') {
+    const pendingId = await createPendingPaperAction(env, payload.userId, 'reset_paper', {
+      kind: 'reset_final',
+      userId: payload.userId,
+    });
+    return {
+      content: [
+        '⚠️ 模擬帳戶重設最後確認',
+        '再次確認後會清除你的模擬交易紀錄與持倉，並把帳戶恢復到初始本金。',
+        '此動作無法從 Discord 復原。',
+      ].join('\n'),
+      components: buildConfirmComponents(pendingId),
+    };
+  }
+
+  if (payload.kind === 'reset_final') {
+    const initialCapital = await resetPaperAccount(env, payload.userId);
+    return {
+      content: [
+        '✅ 已重設模擬帳戶',
+        `初始本金：${formatMoney(initialCapital)}`,
+        '交易紀錄與持倉已清空。',
+      ].join('\n'),
+    };
   }
 
   let sold = 0;
@@ -669,12 +715,53 @@ async function executePendingPaperPayload(
     cashAfter = result.cashAfter;
   }
 
-  return [
+  return { content: [
     `✅ 已完成模擬出清 ${sold} 檔部位`,
     `使用報價日期：${payload.quoteDate}`,
     `合計已實現損益：${formatMoney(totalRealizedPnl)}`,
     `最新現金餘額：${formatMoney(cashAfter)}`,
-  ].join('\n');
+  ].join('\n') };
+}
+
+async function resetPaperAccount(env: Env, userId: string): Promise<number> {
+  const account = await env.DB
+    .prepare(
+      `SELECT initial_capital
+       FROM paper_account
+       WHERE user_id = ?`,
+    )
+    .bind(userId)
+    .first<{ initial_capital: number }>();
+  const initialCapital = account?.initial_capital ?? 1_000_000;
+
+  await env.DB.batch([
+    env.DB
+      .prepare(`DELETE FROM paper_transactions WHERE user_id = ?`)
+      .bind(userId),
+    env.DB
+      .prepare(`DELETE FROM paper_positions WHERE user_id = ?`)
+      .bind(userId),
+    env.DB
+      .prepare(
+        `INSERT INTO paper_account (
+           user_id,
+           cash_balance,
+           equity_value,
+           realized_pnl_total,
+           initial_capital,
+           updated_at
+         ) VALUES (?, ?, ?, 0, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(user_id) DO UPDATE SET
+           cash_balance = excluded.cash_balance,
+           equity_value = excluded.equity_value,
+           realized_pnl_total = 0,
+           initial_capital = excluded.initial_capital,
+           updated_at = CURRENT_TIMESTAMP`,
+      )
+      .bind(userId, initialCapital, initialCapital, initialCapital),
+  ]);
+
+  return initialCapital;
 }
 
 export function parsePaperPendingCustomId(
@@ -918,24 +1005,55 @@ export async function handleLiquidateCommand(
   }
 }
 
+export async function handleResetPaperCommand(
+  env: Env,
+  userId: string,
+): Promise<{ content: string; components?: DiscordActionRow[] }> {
+  try {
+    const summary = await getAccountSummary(env, userId);
+    const pendingId = await createPendingPaperAction(env, userId, 'reset_paper', {
+      kind: 'reset_request',
+      userId,
+    });
+
+    return {
+      content: withDisclaimer([
+        '⚠️ 模擬帳戶重設確認',
+        `目前持倉：${summary.positions.length} 檔`,
+        `目前總資產：${formatMoney(summary.equity)}`,
+        `目前現金：${formatMoney(summary.cash)}`,
+        '確認後還會再要求一次最後確認；第二次確認才會清空資料。',
+      ].join('\n')),
+      components: buildConfirmComponents(pendingId),
+    };
+  } catch (error) {
+    return {
+      content: withDisclaimer(error instanceof Error ? error.message : String(error)),
+    };
+  }
+}
+
 export async function executePendingPaperAction(
   env: Env,
   pendingId: number,
   userId: string,
-): Promise<string> {
+): Promise<PaperActionResult> {
   const ownership = await checkPendingOwnership(env, pendingId, userId);
   if (!ownership.ok) {
-    return withDisclaimer(ownership.message);
+    return { content: withDisclaimer(ownership.message) };
   }
 
   try {
     const payload = parsePendingPaperPayload(ownership.row.payload);
-    const message = await executePendingPaperPayload(env, payload);
+    const result = await executePendingPaperPayload(env, payload);
     await consumePendingAction(env.DB, pendingId);
-    return withDisclaimer(message);
+    return {
+      content: withDisclaimer(result.content),
+      components: result.components,
+    };
   } catch (error) {
     await consumePendingAction(env.DB, pendingId);
-    return withDisclaimer(error instanceof Error ? error.message : String(error));
+    return { content: withDisclaimer(error instanceof Error ? error.message : String(error)) };
   }
 }
 
@@ -943,14 +1061,14 @@ export async function cancelPendingPaperAction(
   env: Env,
   pendingId: number,
   userId: string,
-): Promise<string> {
+): Promise<PaperActionResult> {
   const ownership = await checkPendingOwnership(env, pendingId, userId);
   if (!ownership.ok) {
-    return withDisclaimer(ownership.message);
+    return { content: withDisclaimer(ownership.message) };
   }
 
   await consumePendingAction(env.DB, pendingId);
-  return withDisclaimer('已取消模擬交易。');
+  return { content: withDisclaimer('已取消模擬交易。') };
 }
 
 export async function executePaperBuyFromNl(
