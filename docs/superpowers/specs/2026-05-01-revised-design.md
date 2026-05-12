@@ -64,12 +64,30 @@
 
 **補救**（已生效或計畫）：
 - ✅ rule-scorer 用 48h window（原 24h）抵銷稀疏度
-- ⚠ 中期：補 Yahoo 股票討論區 / 公開 Discord 頻道 ingestion
-- ⚠ 長期：v2 接 Threads 合法 API（若 Meta 開）/ Dcard 申請正式 API
+- ✅ 2026-05-12 決策：v1.5 不新增社群 scraping source；先用 RSS/新聞/籌碼補強，保留 `/ingest/social` 作為未來合法來源接入點
+- ⚠ 中期候選：Yahoo 股票討論區 / CMoney 股市爆料同學會只做人工觀察，不寫自動 scraper，除非取得 API/授權或明確允許的資料介面
+- ⚠ 長期：v2 才評估 Threads 合法 API（若 Meta 開）/ Dcard 正式 API 或其他取得同意的社群資料合作
 
 **保留**：
 - `/ingest/social` HMAC endpoint 暫不刪，作為未來 ingestion 通道重建備位
 - `apps/scrapers/` 目錄已刪
+
+**2026-05-12 social source evaluation**：
+
+| Source | Access method | Reliability | Legal / ToS risk | Decision |
+|--------|---------------|-------------|------------------|----------|
+| Yahoo 股票討論區 | Public page / unofficial API only | Medium；版面與 API 可能變動 | High；Yahoo API terms are credential/program scoped and not a blanket forum-scraping grant | Defer |
+| CMoney 股市爆料同學會 | Public `api.cmoney.tw/forum/*` pages observed | Medium；有登入、P 點、APP 導流與付費內容邊界 | High；未找到正式 public ingestion API/授權條款可支撐自動化 | Defer |
+| Public Discord channels | Discord bot API only after server/admin consent | High if owned/consented server; poor for arbitrary public servers | High without consent；Discord Developer Policy forbids mining or scraping Discord services | Only allowed for owned/explicitly consented channels |
+| Dcard 股票板 | Public web pages | Medium；robots currently only disallows `/emails/activate`, but this is not product/API permission | Medium-High；no official stock-board API contract identified | Defer |
+
+Source notes:
+- Yahoo API terms: https://legal.yahoo.com/us/en/yahoo/terms/product-atos/apitnc/index.html
+- Discord Developer Policy: https://support-dev.discord.com/hc/en-us/articles/8563934450327-Discord-Developer-Policy
+- Dcard robots: https://www.dcard.tw/robots.txt
+- CMoney observed public forum pages: https://api.cmoney.tw/forum/popular/buzz
+
+**Decision**: close the v1.5 social-source gap by explicitly deferring automated social expansion. No vertical-slice implementation issue is created until a source is either licensed, owned/consented, or documented as an official API with acceptable terms and cost. The measurable mitigation for v1.5 remains the 48h cluster window plus higher-quality RSS/news coverage.
 
 ### 2.2 Watchlist seed 60 支全 pin（冷啟動）
 
@@ -392,6 +410,23 @@ export function validateNlIntent(parsed: unknown): { ok: true; data: NlIntent } 
 - 比對 `price_daily` 最新收盤價 → 觸發即執行對應 sell + 推 Discord 通知
 - `paper_transactions.note` 會記錄 `stop_loss:daily_close:<date>` 或 `take_profit:daily_close:<date>`
 - 不宣稱盤中即時監控；若未來要盤中每 5 分鐘掃描，需先接真正 intraday quote source
+
+**2026-05-12 intraday quote evaluation**：
+
+| Option | Coverage / API | Cost / limit shape | Fit for v1.5 paper SL/TP | Decision |
+|--------|----------------|--------------------|--------------------------|----------|
+| Keep `price_daily` close | Existing DB path, no new vendor | No new cost; already tested | Best match for v1.5 because alerts are educational/paper-only and deterministic | Keep |
+| Fugle Market Data | Official REST API with `/intraday/quote/{symbol}`, API key auth, 429 rate-limit behavior | Plan-dependent rate limits/cost | Viable future source, but requires vendor key, polling budget, failure policy, and secret setup | Defer |
+| Fubon / MasterLink market data | Broker API family with intraday/snapshot/historical data and documented rate limits | Broker/account/API dependency | Viable if project standardizes on that brokerage stack | Defer |
+| Direct TWSE real-time feed | Official exchange data path | Contract and monthly/usage fees | Too heavy for v1.5 and not justified for paper trading | Reject for now |
+
+Source notes:
+- Fugle docs: https://developer.fugle.tw/docs/data/http-api/getting-started/
+- Fugle intraday quote: https://developer.fugle.tw/docs/data/http-api/intraday/quote/
+- TWSE real-time information: https://www.twse.com.tw/zh/products/information/information.html
+- TWSE index real-time fee example: https://wwwc.twse.com.tw/zh/products/information/stock.html
+
+**Decision**: v1.5 stays on daily-close stop-loss/take-profit checks. Intraday monitoring is explicitly deferred until a maintainer chooses a paid/official quote source and accepts polling cost, rate-limit behavior, stale quote handling, and alert semantics. If intraday is later approved, split it into three vertical slices: quote provider adapter with 1Password-backed API key, intraday polling cron with backoff/staleness rules, and paper SL/TP tests that record `intraday:<provider>:<timestamp>` as the execution source.
 
 ---
 
