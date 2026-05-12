@@ -6,6 +6,21 @@
 
 ---
 
+## 0.1 目前實作狀態（2026-05-12 更新）
+
+v1.5 互動功能已實作，可在 2026-05-16 評估實際使用數據：
+
+- Pipeline B candidate digest buttons 已可真執行 add / remove / keep / reject，並寫 `decision_log`。
+- candidate remove / keep 不再依賴近期 `candidates` row；watchlist-only removal 也能發布互動卡。
+- candidate button 已有 consumed replay guard，重複點擊不會重複執行。
+- `/ask` 已走 Discord deferred ACK，再由 followup edit 回覆 NL router 結果，避免 3 秒 timeout。
+- Paper trading slash commands 已有 `/buy` / `/sell` / `/position` / `/liquidate` / `/pnl`。
+- 停損停利目前是盤後收盤價檢查，不是盤中即時監控；交易 note 會記錄 `daily_close` 日期。
+
+評估報告要以這些行為為準；不要再把它們視為「待實作」功能。
+
+---
+
 ## 0. 觸發方式
 
 5/16 macOS Reminders 提醒 → 開 Claude Code 說一句：
@@ -87,6 +102,7 @@ WHERE date > date('now', '-14 days')"
 | NL router avg confidence | ≥ 0.75 | `____` | 太低→prompt 重寫 |
 | Paper trading 14 天交易 | ≥ 10 筆 | `____` 筆 | 達標→評估 v2 / 未達→先觀察 |
 | LLM 成本（14 天）| ≤ $5 | `$____` | 超→看是哪個 model 暴衝 |
+| 停損停利盤後觸發 | note 含 `daily_close` 且 webhook 標示收盤價 | `____` 筆 | 無觸發→正常；有觸發需抽查價格來源 |
 
 ---
 

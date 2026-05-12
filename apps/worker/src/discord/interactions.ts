@@ -57,6 +57,11 @@ interface DiscordInteraction {
   };
 }
 
+interface DiscordResponseData {
+  content: string;
+  components?: unknown[];
+}
+
 type CandidateComponentAction =
   | {
       kind: 'add';
@@ -75,7 +80,7 @@ type CandidateComponentAction =
     }
   | {
       kind: 'remove';
-      candidateId: number;
+      candidateId: number | null;
       symbol: string;
       customId: string;
       reasonCode: string;
@@ -83,7 +88,7 @@ type CandidateComponentAction =
     }
   | {
       kind: 'keep';
-      candidateId: number;
+      candidateId: number | null;
       symbol: string;
       customId: string;
       actionType: 'watchlist_keep';
@@ -183,12 +188,39 @@ function parseCandidateComponentAction(
     };
   }
 
+  const watchlistRemoveMatch = customId.match(/^cand_remove_wl_([A-Z0-9]+)_([a-z_]+)$/);
+  if (watchlistRemoveMatch) {
+    const reasonCode = watchlistRemoveMatch[2]!;
+    if (!WATCHLIST_REMOVE_REASON_CODES.has(reasonCode)) {
+      return null;
+    }
+    return {
+      kind: 'remove',
+      candidateId: null,
+      symbol: watchlistRemoveMatch[1]!,
+      customId,
+      reasonCode,
+      actionType: 'watchlist_remove',
+    };
+  }
+
   const keepMatch = customId.match(/^cand_keep_(\d+)_([A-Z0-9]+)$/);
   if (keepMatch) {
     return {
       kind: 'keep',
       candidateId: parseInt(keepMatch[1]!, 10),
       symbol: keepMatch[2]!,
+      customId,
+      actionType: 'watchlist_keep',
+    };
+  }
+
+  const watchlistKeepMatch = customId.match(/^cand_keep_wl_([A-Z0-9]+)$/);
+  if (watchlistKeepMatch) {
+    return {
+      kind: 'keep',
+      candidateId: null,
+      symbol: watchlistKeepMatch[1]!,
       customId,
       actionType: 'watchlist_keep',
     };
@@ -218,14 +250,26 @@ async function editDeferredInteractionMessage(
   interactionToken: string,
   content: string,
 ): Promise<void> {
+  await editDeferredInteractionData(
+    applicationId,
+    interactionToken,
+    { content: withDisclaimer(content), components: [] },
+  );
+}
+
+async function editDeferredInteractionData(
+  applicationId: string,
+  interactionToken: string,
+  data: DiscordResponseData,
+): Promise<void> {
   const response = await fetch(
     `https://discord.com/api/v10/webhooks/${applicationId}/${interactionToken}/messages/@original`,
     {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        content: withDisclaimer(content),
-        components: [],
+        content: data.content,
+        components: data.components ?? [],
       }),
     },
   );
@@ -235,20 +279,67 @@ async function editDeferredInteractionMessage(
   }
 }
 
+async function processAskCommandDeferred(
+  env: Env,
+  ctx: ExecutionContext,
+  interaction: DiscordInteraction,
+  userId: string,
+  askMessage: string,
+): Promise<void> {
+  const applicationId = interaction.application_id;
+  const interactionToken = interaction.token;
+  if (!applicationId || !interactionToken) {
+    throw new Error('missing interaction application_id/token');
+  }
+
+  try {
+    const response = await handleAskCommand(env, ctx, userId, askMessage);
+    await editDeferredInteractionData(applicationId, interactionToken, response);
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    try {
+      await editDeferredInteractionData(applicationId, interactionToken, {
+        content: withDisclaimer(`❌ /ask 處理失敗：${errorMessage}`),
+        components: [],
+      });
+    } catch (followupErr) {
+      console.error('failed to edit Discord /ask interaction after error:', followupErr);
+    }
+    throw err;
+  }
+}
+
 async function acquirePendingAction(
   db: D1Database,
   action: CandidateComponentAction,
   userId: string,
   expireHours: number,
-): Promise<boolean> {
+): Promise<'acquired' | 'consumed' | 'pending'> {
   await db
     .prepare(
       `DELETE FROM pending_actions
        WHERE custom_id = ?
-         AND (consumed_at IS NOT NULL OR unixepoch(expires_at) <= unixepoch('now'))`,
+         AND consumed_at IS NULL
+         AND unixepoch(expires_at) <= unixepoch('now')`,
     )
     .bind(action.customId)
     .run();
+
+  const existing = await db
+    .prepare(
+      `SELECT consumed_at
+       FROM pending_actions
+       WHERE custom_id = ?`,
+    )
+    .bind(action.customId)
+    .first<{ consumed_at: string | null }>();
+
+  if (existing?.consumed_at) {
+    return 'consumed';
+  }
+  if (existing) {
+    return 'pending';
+  }
 
   try {
     await db
@@ -269,11 +360,19 @@ async function acquirePendingAction(
         `+${expireHours} hours`,
       )
       .run();
-    return true;
+    return 'acquired';
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (message.includes('UNIQUE')) {
-      return false;
+      const row = await db
+        .prepare(
+          `SELECT consumed_at
+           FROM pending_actions
+           WHERE custom_id = ?`,
+        )
+        .bind(action.customId)
+        .first<{ consumed_at: string | null }>();
+      return row?.consumed_at ? 'consumed' : 'pending';
     }
     throw err;
   }
@@ -331,10 +430,14 @@ async function findCandidateContext(
 
 async function updateCandidateDecisionStatus(
   db: D1Database,
-  candidateId: number,
+  candidateId: number | null,
   symbol: string,
   status: 'accepted' | 'rejected' | 'expired',
 ): Promise<number | null> {
+  if (candidateId == null) {
+    return null;
+  }
+
   const row = await db
     .prepare(
       `SELECT id
@@ -519,8 +622,21 @@ async function processCandidateComponentInteraction(
 
   const userId = interaction.member?.user?.id ?? interaction.user?.id ?? 'discord';
   const expireHours = await loadButtonExpireHours(env.DB);
-  const acquired = await acquirePendingAction(env.DB, action, userId, expireHours);
-  if (!acquired) {
+  const acquireStatus = await acquirePendingAction(env.DB, action, userId, expireHours);
+  if (acquireStatus === 'consumed') {
+    await editDeferredInteractionMessage(
+      applicationId,
+      interactionToken,
+      'ℹ️ 此按鈕已處理過，未再次執行。',
+    );
+    return;
+  }
+  if (acquireStatus === 'pending') {
+    await editDeferredInteractionMessage(
+      applicationId,
+      interactionToken,
+      'ℹ️ 此按鈕正在處理中，請稍後確認結果。',
+    );
     return;
   }
 
@@ -713,11 +829,14 @@ export async function handleInteraction(
       const userId = interaction.member?.user?.id ?? interaction.user?.id ?? 'discord';
       const askMessage =
         interaction.data?.options?.find((option) => option.name === 'message')?.value ?? '';
-      const response = await handleAskCommand(env, ctx, userId, String(askMessage));
-      return Response.json({
-        type: 4,
-        data: response,
-      });
+      ctx.waitUntil(processAskCommandDeferred(
+        env,
+        ctx,
+        interaction,
+        userId,
+        String(askMessage),
+      ));
+      return Response.json({ type: 5 });
     }
 
     const userId = interaction.member?.user?.id ?? interaction.user?.id ?? 'discord';

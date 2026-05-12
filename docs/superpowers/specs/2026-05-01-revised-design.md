@@ -217,27 +217,28 @@ CREATE TABLE nl_intent_log (
 
 ---
 
-## 5. Pipeline B 補強（P5 範圍）
+## 5. Pipeline B 補強（P5，已實作至 2026-05-12）
 
-### 5.1 真實執行 replacement（取代目前 dry-run）
+### 5.1 真實執行 replacement（取代 dry-run）
 
-修改 `discord/candidate-digest.ts`：
-- digest 不再是純 webhook，改用 Discord interaction 推播（含 button rows）
-- 每個建議 add 項目：`[➕ 加入]` `[🚫 忽略 ▾]`（reason 子選單）
-- 每個建議 remove 項目：`[➖ 移除]` `[🔒 保留]`
-- button click → `interactions.ts:processButtonClick` 處理 `add_${symbol}` / `remove_${symbol}_${reason_code}` custom_id
-- 真執行 INSERT/DELETE watchlist + 寫 decision_log
+現況：
+- `discord/candidate-digest.ts` 會送 summary + 每檔建議的 Discord component card。
+- add 項目提供 `[➕ 加入]` 與忽略原因 select menu。
+- remove 項目提供 `[➖ 移除]` / `[🔒 保留]`。
+- button click 走 `interactions.ts` 的 candidate component handler，真執行 INSERT/DELETE watchlist 並寫 `decision_log`。
+- remove / keep 支援 watchlist-only custom id；即使該股票沒有近期 `candidates` row，也不會讓 digest 失敗。
+- consumed button 會保留 replay guard，重複點擊只回覆「已處理過」，不重複執行。
 
 ### 5.2 套用 per_theme_max
 
-`replacement.ts:applyReplacementPolicy` 加入：
+現況：`replacement.ts:applyReplacementPolicy` 已加入：
 - 對 candidates 按 `theme_tag` 分組
 - 計算現有 watchlist 各主題已佔席位
 - 排除「該主題已達 per_theme_max」的 candidates
 
 ### 5.3 Replacement 執行 vs 建議的隔離
 
-新增 `replacement_policy` key：`auto_execute_enabled`（boolean，預設 `false` cold start）
+現況：`replacement_policy` 已有 `auto_execute_enabled` key（boolean，預設 `false` cold start）
 - `false`：digest 推 button 給用戶決定（v1.5 預設）
 - `true`：跑完 candidate pipeline 後直接執行 add/remove（v2+ 評估啟用）
 
@@ -249,29 +250,31 @@ ALTER TABLE candidates ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'
   CHECK (status IN ('pending', 'accepted', 'rejected', 'expired'));
 ALTER TABLE candidates ADD COLUMN decided_at DATETIME;
 ```
-新 cron `0 16 * * *`（每日 00:00 UTC = 08:00 TPE，post-market digest 前）：
+現況：cron `0 16 * * *`（每日 00:00 UTC = 08:00 TPE，post-market digest 前）已接上：
 - `UPDATE candidates SET status='expired' WHERE status='pending' AND created_at < datetime('now','-24 hours')`
 - 推 Discord summary：「昨日有 N 個建議無人決定，已自動 expire」
 
 ### 5.5 D1 batch 改造（performance）
 
-`candidate/pipeline.ts:42-83` 目前用 for 迴圈逐筆 INSERT candidates → 50 次獨立 D1 round-trip。
-改成 `db.batch([...statements])` 一次送，預期延遲從 ~3s → ~200ms。
+現況：`candidate/pipeline.ts` 已改用 `db.batch([...statements])` 寫入候選，避免 50 次獨立 D1 round-trip。
 注意：D1 batch 上限 100 statements，候選 50 筆安全。
 
 ---
 
-## 6. NL 關注：自由訊息監聽 + Haiku router（P6 範圍）
+## 6. NL 關注：`/ask` + Haiku router（P6，已實作至 2026-05-12）
 
 ### 6.1 互動模式
 
 ```
 [已實作] /track 2330           → 直接執行
 [已實作] /track 台積電         → alias 解析
-[新增]   「幫我關注 2330」     → NL relay → confirm prompt → 執行
-[新增]   「關注台積電」        → 同上
-[新增]   「unwatch 2330」      → NL relay → /untrack
+[已實作] `/ask 幫我關注 2330`  → NL relay → confirm prompt → 執行
+[已實作] `/ask 關注台積電`     → 同上
+[已實作] `/ask unwatch 2330`   → NL relay → /untrack
 ```
+
+目前不是監聽所有 Discord 自由訊息；入口是 slash command `/ask <message>`。
+`/ask` 已改成 deferred ACK，避免 Haiku router 慢時觸發 Discord 3 秒 timeout。
 
 ### 6.2 NL flow
 
@@ -335,13 +338,13 @@ export function validateNlIntent(parsed: unknown): { ok: true; data: NlIntent } 
 
 ---
 
-## 7. Paper Trading 互動（P7 範圍 / v1.5）
+## 7. Paper Trading 互動（P7 / v1.5，已實作至 2026-05-12）
 
 ### 7.1 Slash commands
 
 ```
 /buy <symbol> <qty> [price] [stop_loss_pct] [take_profit_pct]
-  - price 不填用即時市價（FinMind 取最新）
+  - price 不填用 `price_daily` 最新收盤價加滑價
   - 寫 paper_transactions + 更新 paper_positions + 扣 paper_account.cash_balance
 
 /sell <symbol> <qty> [price]
@@ -371,17 +374,19 @@ export function validateNlIntent(parsed: unknown): { ok: true; data: NlIntent } 
 "我的部位"                        → /position
 ```
 
-### 7.3 滑價 / 即時價策略
+### 7.3 滑價 / 報價策略
 
-- 即時價來源：FinMind `getStockPriceNow`（盤中）/ `price_daily` 最新收盤（盤後）
+- 報價來源：目前使用 `price_daily` 最新收盤價
 - 滑價模擬：成交價 = 報價 ± `slippage_bps`（預設 5 bps，可在 `replacement_policy` 表配置）
-- 開盤前 / 收盤後下單：標註 `pending_session`，下個交易時段以開盤價成交
+- 未實作開盤前 / 收盤後 pending order；下單使用當下可取得的最新收盤價
 
-### 7.4 停損停利自動觸發
+### 7.4 停損停利盤後收盤價檢查
 
-新增 cron `*/5 * 1-5 * *`（盤中每 5 分鐘）：
+現況：cron `45 6 * * 1-5`（14:45 TPE）每日盤後檢查：
 - 抓有 `stop_loss_pct` / `take_profit_pct` 的 paper_positions
-- 比對最新報價 → 觸發即執行對應 sell + 推 Discord 通知
+- 比對 `price_daily` 最新收盤價 → 觸發即執行對應 sell + 推 Discord 通知
+- `paper_transactions.note` 會記錄 `stop_loss:daily_close:<date>` 或 `take_profit:daily_close:<date>`
+- 不宣稱盤中即時監控；若未來要盤中每 5 分鐘掃描，需先接真正 intraday quote source
 
 ---
 
@@ -406,21 +411,21 @@ export function validateNlIntent(parsed: unknown): { ok: true; data: NlIntent } 
 ## 9. Cold Start v2（v1.5 互動式上線後 10 天）
 
 ### Day 1（部署日）
-- migrations: paper_transactions / paper_positions / paper_account / nl_intent_log
-- seed paper_account: cash_balance = 1,000,000
-- Discord 註冊新 slash commands: /buy /sell /position /liquidate /pnl
+- ✅ migrations: paper_transactions / paper_positions / paper_account / nl_intent_log
+- ✅ seed paper_account: cash_balance = 1,000,000
+- ✅ Discord 註冊 slash commands: /ask /buy /sell /position /liquidate /pnl
 
 ### Day 2-3（NL router 觀察期）
-- 啟用 NL relay，但 confidence < 0.85 都退回「請打 slash」
+- ✅ 啟用 `/ask` NL relay；confidence < 0.7 退回「請打 slash」，0.7-0.85 或金流動作走 confirm
 - 看 nl_intent_log 累積樣本 → 校準 prompt
 
 ### Day 4-7
-- confidence 門檻降到 0.7
-- 啟用 §5 的 candidate digest button 互動
+- ✅ confidence 門檻已為 0.7
+- ✅ 啟用 §5 的 candidate digest button 互動
 
 ### Day 8-10
 - 觀察 paper_account.equity_value vs 模擬倉 auto/manual 雙倉的差異
-- 評估是否上 §7.4 自動停損停利 cron
+- ✅ §7.4 已上線為盤後收盤價檢查；是否升級成盤中 intraday 監控留待後續評估
 
 ---
 
@@ -440,6 +445,7 @@ export function validateNlIntent(parsed: unknown): { ok: true; data: NlIntent } 
 | **當沖 FIFO 不準** | 已實現損益錯帳 | §4.1 加 lot_id 欄位 + 賣出時對應到買入 lot |
 | **D1 INSERT 迴圈延遲超 30s** | cron 整個 fail | §5.5 改 db.batch() |
 | **Pending candidate 卡死** | watchlist 永遠不換 | §5.4 24h auto-expire cron |
+| **停損停利價格來源誤解** | 用戶以為是盤中即時監控 | 已降級並標示為盤後收盤價檢查；交易 note 記錄 daily_close 日期 |
 
 ---
 
@@ -457,7 +463,7 @@ export function validateNlIntent(parsed: unknown): { ok: true; data: NlIntent } 
 - **核心邏輯不變**：100 名額替換策略 + 4 層 scoring + 規則映射先於 LLM
 - **本月已驗證**：選股 (Pipeline B) 與每日操作建議 (Pipeline A) 都已運轉
 - **本月發現**：社群三家被擋 → 補 PTT/RSS、改 48h cluster window
-- **下個月新增（v1.5）**：互動式 paper trading + NL 關注 + Pipeline B button 真執行
+- **v1.5 已新增**：互動式 paper trading + `/ask` NL 關注 + Pipeline B button 真執行
 - **再下個月評估（v2）**：實單追蹤 + 模擬 vs 實單差異分析
 
 ---

@@ -168,6 +168,38 @@ describe('publishCandidateDigest', () => {
     ]);
   });
 
+  it('publishes removal cards for watchlist entries without candidate rows', async () => {
+    await env.DB.prepare(`DELETE FROM candidates WHERE symbol = '2454'`).run();
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(
+      new Response(JSON.stringify({ id: 'digest-1' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    ));
+    globalThis.fetch = fetchMock;
+
+    const result = await publishCandidateDigest(env);
+
+    expect(result).toEqual({
+      sent: true,
+      addCount: 2,
+      removeCount: 1,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    const removePayload = JSON.parse((fetchMock.mock.calls[3]![1].body as string) ?? '{}') as {
+      embeds: Array<{ description: string }>;
+      components: Array<{ components: Array<{ custom_id: string }> }>;
+    };
+    expect(removePayload.embeds[0]!.description).toContain('原因：信心不足');
+    expect(removePayload.components[0]!.components[0]!.custom_id).toBe(
+      'cand_remove_wl_2454_no_confidence',
+    );
+    expect(removePayload.components[0]!.components[1]!.custom_id).toBe(
+      'cand_keep_wl_2454',
+    );
+  });
+
   it('throws when Discord webhook returns failure status', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(
       new Response('rate limited', { status: 429 }),

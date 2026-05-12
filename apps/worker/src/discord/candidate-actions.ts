@@ -59,14 +59,20 @@ export function buildCandidateRejectCustomId(candidateId: number, symbol: string
 }
 
 export function buildCandidateRemoveCustomId(
-  candidateId: number,
+  candidateId: number | null,
   symbol: string,
   reasonCode: string,
 ): string {
+  if (candidateId == null) {
+    return `cand_remove_wl_${symbol}_${reasonCode}`;
+  }
   return `cand_remove_${candidateId}_${symbol}_${reasonCode}`;
 }
 
-export function buildCandidateKeepCustomId(candidateId: number, symbol: string): string {
+export function buildCandidateKeepCustomId(candidateId: number | null, symbol: string): string {
+  if (candidateId == null) {
+    return `cand_keep_wl_${symbol}`;
+  }
   return `cand_keep_${candidateId}_${symbol}`;
 }
 

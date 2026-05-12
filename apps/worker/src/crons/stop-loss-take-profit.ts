@@ -50,7 +50,7 @@ async function notifyTriggeredSell(
   quoteDate: string,
   realizedPnl: number,
 ): Promise<void> {
-  const title = triggerType === 'stop_loss' ? '🛑 模擬停損觸發' : '🎯 模擬停利觸發';
+  const title = triggerType === 'stop_loss' ? '🛑 收盤價模擬停損觸發' : '🎯 收盤價模擬停利觸發';
   const response = await fetch(env.DISCORD_WEBHOOK_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -63,7 +63,7 @@ async function notifyTriggeredSell(
           fields: [
             { name: '股數', value: `${position.qty}`, inline: true },
             { name: '成交價', value: `${roundTo2(price)}`, inline: true },
-            { name: '報價日期', value: quoteDate, inline: true },
+            { name: '價格來源', value: `收盤價 ${quoteDate}`, inline: true },
             { name: '未實現損益率', value: `${roundTo2(pnlPct * 100)}%`, inline: true },
             { name: '已實現損益', value: `${roundTo2(realizedPnl)}`, inline: true },
             { name: '觸發來源', value: triggerType, inline: true },
@@ -133,7 +133,7 @@ export async function runStopLossTakeProfit(
       qty: position.qty,
       price: latest.close,
       source: triggerType,
-      note: triggerType,
+      note: `${triggerType}:daily_close:${latest.date}`,
     });
 
     if (!sellResult.ok) {

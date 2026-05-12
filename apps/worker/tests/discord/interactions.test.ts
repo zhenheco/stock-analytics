@@ -174,6 +174,66 @@ describe('discord candidate interactions', () => {
     expect(patchPayload.components).toEqual([]);
   });
 
+  it('does not re-execute an already consumed candidate button', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchMock;
+    const candidateRow = await env.DB
+      .prepare(`SELECT id FROM candidates WHERE symbol = '2330'`)
+      .first<{ id: number }>();
+    const customId = `cand_add_${candidateRow!.id}_2330`;
+
+    {
+      const { pending, ctx } = buildExecutionContext();
+      await handleInteraction(
+        buildInteractionRequest({
+          type: 3,
+          application_id: 'app-first',
+          token: 'token-first',
+          member: { user: { id: 'discord-user-1' } },
+          data: { custom_id: customId },
+        }),
+        env,
+        ctx,
+      );
+      await Promise.allSettled(pending);
+    }
+
+    {
+      const { pending, ctx } = buildExecutionContext();
+      const response = await handleInteraction(
+        buildInteractionRequest({
+          type: 3,
+          application_id: 'app-second',
+          token: 'token-second',
+          member: { user: { id: 'discord-user-1' } },
+          data: { custom_id: customId },
+        }),
+        env,
+        ctx,
+      );
+      expect(await response.json()).toEqual({ type: 6 });
+      await Promise.allSettled(pending);
+    }
+
+    const decisionCount = await env.DB
+      .prepare(
+        `SELECT COUNT(*) AS count
+         FROM decision_log
+         WHERE symbol = '2330'
+           AND action = 'add'`,
+      )
+      .first<{ count: number }>();
+    expect(decisionCount?.count).toBe(1);
+
+    const secondPatchPayload = JSON.parse((fetchMock.mock.calls[1]![1].body as string) ?? '{}') as {
+      content: string;
+      components: unknown[];
+    };
+    expect(secondPatchPayload.content).toContain('此按鈕已處理過');
+    expect(secondPatchPayload.content).toContain(DISCORD_REPLY_DISCLAIMER);
+    expect(secondPatchPayload.components).toEqual([]);
+  });
+
   it('removes a watchlist entry and marks the candidate accepted for cand_remove', async () => {
     const { ctx } = buildExecutionContext();
     const candidateRow = await env.DB
@@ -200,6 +260,48 @@ describe('discord candidate interactions', () => {
       .prepare(`SELECT status FROM candidates WHERE symbol = '2454'`)
       .first<{ status: string }>();
     expect(candidate?.status).toBe('accepted');
+  });
+
+  it('removes a watchlist entry without a candidate id for watchlist-only cand_remove', async () => {
+    const { ctx } = buildExecutionContext();
+
+    const action = parseCandidateComponentAction(
+      'cand_remove_wl_2454_no_confidence',
+      undefined,
+    );
+    expect(action).toEqual({
+      kind: 'remove',
+      candidateId: null,
+      symbol: '2454',
+      customId: 'cand_remove_wl_2454_no_confidence',
+      reasonCode: 'no_confidence',
+      actionType: 'watchlist_remove',
+    });
+
+    const message = await processCandidateAction(env, ctx, action!);
+
+    expect(message).toContain('➖ 已將 2454 聯發科 自追蹤清單移除');
+
+    const watchlistRow = await env.DB
+      .prepare(`SELECT symbol FROM watchlist WHERE symbol = '2454'`)
+      .first<{ symbol: string }>();
+    expect(watchlistRow).toBeNull();
+
+    const decision = await env.DB
+      .prepare(
+        `SELECT action, reason_code, candidate_id, actor
+         FROM decision_log
+         WHERE symbol = '2454'
+         ORDER BY id DESC
+         LIMIT 1`,
+      )
+      .first<{ action: string; reason_code: string; candidate_id: number | null; actor: string }>();
+    expect(decision).toEqual({
+      action: 'remove',
+      reason_code: 'no_confidence',
+      candidate_id: null,
+      actor: 'discord',
+    });
   });
 
   it('keeps a watchlist entry and resets last_evidence_at for cand_keep', async () => {
@@ -231,6 +333,48 @@ describe('discord candidate interactions', () => {
       .prepare(`SELECT status FROM candidates WHERE symbol = '2454'`)
       .first<{ status: string }>();
     expect(candidate?.status).toBe('rejected');
+  });
+
+  it('keeps a watchlist entry without a candidate id for watchlist-only cand_keep', async () => {
+    const { ctx } = buildExecutionContext();
+
+    const action = parseCandidateComponentAction('cand_keep_wl_2454', undefined);
+    expect(action).toEqual({
+      kind: 'keep',
+      candidateId: null,
+      symbol: '2454',
+      customId: 'cand_keep_wl_2454',
+      actionType: 'watchlist_keep',
+    });
+
+    const message = await processCandidateAction(env, ctx, action!);
+
+    expect(message).toContain('🔒 已保留 2454 聯發科');
+
+    const watchlistRow = await env.DB
+      .prepare(
+        `SELECT last_evidence_at
+         FROM watchlist
+         WHERE symbol = '2454'`,
+      )
+      .first<{ last_evidence_at: string | null }>();
+    expect(watchlistRow?.last_evidence_at).not.toBeNull();
+
+    const decision = await env.DB
+      .prepare(
+        `SELECT action, reason_code, candidate_id, actor
+         FROM decision_log
+         WHERE symbol = '2454'
+         ORDER BY id DESC
+         LIMIT 1`,
+      )
+      .first<{ action: string; reason_code: string; candidate_id: number | null; actor: string }>();
+    expect(decision).toEqual({
+      action: 'ignore',
+      reason_code: 'keep_current',
+      candidate_id: null,
+      actor: 'discord',
+    });
   });
 
   it('parses select-menu reject actions with reason codes', () => {
@@ -368,18 +512,20 @@ describe('discord candidate interactions', () => {
     ]);
   });
 
-  it('routes /ask to NL handler and returns confirm buttons', async () => {
-    vi.spyOn(router, 'parseNlIntent').mockResolvedValue({
-      intent: 'track',
-      args: { symbol_name: '台積電' },
-      confidence: 0.82,
-      ambiguity_note: '',
-    });
-    const { ctx } = buildExecutionContext();
+  it('defers /ask before waiting for the NL router and edits the original response', async () => {
+    let resolveRouter: ((value: router.HaikuRouterResult) => void) | undefined;
+    vi.spyOn(router, 'parseNlIntent').mockImplementation(() => new Promise((resolve) => {
+      resolveRouter = resolve;
+    }));
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchMock;
+    const { pending, ctx } = buildExecutionContext();
 
-    const response = await handleInteraction(
+    const responsePromise = handleInteraction(
       buildInteractionRequest({
         type: 2,
+        application_id: 'app-ask',
+        token: 'token-ask',
         member: { user: { id: 'discord-ask-user' } },
         data: {
           name: 'ask',
@@ -390,21 +536,43 @@ describe('discord candidate interactions', () => {
       ctx,
     );
 
-    expect(await response.json()).toEqual({
-      type: 4,
-      data: {
-        content: expect.stringContaining('將執行【關注】2330 台積電，請確認'),
-        components: [
-          {
-            type: 1,
-            components: [
-              expect.objectContaining({ custom_id: expect.stringMatching(/^nl_confirm_\d+$/) }),
-              expect.objectContaining({ custom_id: expect.stringMatching(/^nl_cancel_\d+$/) }),
-            ],
-          },
-        ],
-      },
+    const responseState = await Promise.race([
+      responsePromise.then(() => 'responded'),
+      new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 0)),
+    ]);
+
+    for (let attempts = 0; attempts < 10 && !resolveRouter; attempts += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(resolveRouter).toBeTypeOf('function');
+    const finishRouter = resolveRouter!;
+    finishRouter({
+      intent: 'track',
+      args: { symbol_name: '台積電' },
+      confidence: 0.82,
+      ambiguity_note: '',
     });
+
+    const response = await responsePromise;
+    expect(responseState).toBe('responded');
+
+    expect(await response.json()).toEqual({
+      type: 5,
+    });
+    await Promise.allSettled(pending);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://discord.com/api/v10/webhooks/app-ask/token-ask/messages/@original',
+      expect.objectContaining({ method: 'PATCH' }),
+    );
+    const patchPayload = JSON.parse((fetchMock.mock.calls[0]![1].body as string) ?? '{}') as {
+      content: string;
+      components: Array<{ components: Array<{ custom_id: string }> }>;
+    };
+    expect(patchPayload.content).toContain('將執行【關注】2330 台積電，請確認');
+    expect(patchPayload.content).toContain(DISCORD_REPLY_DISCLAIMER);
+    expect(patchPayload.components[0]!.components[0]!.custom_id).toMatch(/^nl_confirm_\d+$/);
+    expect(patchPayload.components[0]!.components[1]!.custom_id).toMatch(/^nl_cancel_\d+$/);
   });
 
   it('executes nl_confirm button via pending_actions and edits the deferred message', async () => {
@@ -414,9 +582,14 @@ describe('discord candidate interactions', () => {
       confidence: 0.82,
       ambiguity_note: '',
     });
+    const askFetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = askFetchMock;
+    const askContext = buildExecutionContext();
     const askResponse = await handleInteraction(
       buildInteractionRequest({
         type: 2,
+        application_id: 'app-nl-ask',
+        token: 'token-nl-ask',
         member: { user: { id: 'discord-nl-user' } },
         data: {
           name: 'ask',
@@ -424,14 +597,23 @@ describe('discord candidate interactions', () => {
         },
       }),
       env,
-      buildExecutionContext().ctx,
+      askContext.ctx,
     );
-    const askPayload = await askResponse.json() as {
-      data: {
-        components: Array<{ components: Array<{ custom_id: string }> }>;
-      };
-    };
-    const confirmCustomId = askPayload.data.components[0]!.components[0]!.custom_id;
+    const askPayload = await askResponse.json() as { type: number };
+    expect(askPayload).toEqual({ type: 5 });
+    await Promise.allSettled(askContext.pending);
+
+    const pendingNlAction = await env.DB
+      .prepare(
+        `SELECT id
+         FROM pending_actions
+         WHERE user_id = 'discord-nl-user'
+         ORDER BY id DESC
+         LIMIT 1`,
+      )
+      .first<{ id: number }>();
+    expect(pendingNlAction).not.toBeNull();
+    const confirmCustomId = `nl_confirm_${pendingNlAction!.id}`;
 
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     globalThis.fetch = fetchMock;

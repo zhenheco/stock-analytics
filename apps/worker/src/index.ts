@@ -83,8 +83,8 @@ export default {
       ctx.waitUntil(expirePendingCandidates(env));
     }
 
-    // 01:00-05:59 UTC Mon-Fri ≈ 09:00-13:59 TPE — paper stop-loss / take-profit scan
-    if (event.cron === '*/5 1-5 * * 1-5') {
+    // 06:45 UTC = 14:45 TPE — paper stop-loss / take-profit daily-close check
+    if (event.cron === '45 6 * * 1-5') {
       ctx.waitUntil(runStopLossTakeProfit(env));
     }
 

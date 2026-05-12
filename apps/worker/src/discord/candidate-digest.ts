@@ -58,7 +58,7 @@ interface NamedAddCandidate extends ScoredCandidate {
 }
 
 interface NamedRemoveEntry extends WatchlistEntry {
-  candidateId: number;
+  candidateId: number | null;
   name: string;
 }
 
@@ -416,10 +416,7 @@ export async function publishCandidateDigest(env: Env): Promise<DigestResponse> 
 
   const namedRemoveList: NamedRemoveEntry[] = replacement.removeList.map((entry) => {
     const row = watchlistMap.get(entry.symbol);
-    const candidateId = latestCandidateIdMap.get(entry.symbol);
-    if (!candidateId) {
-      throw new Error(`missing candidate row for removal symbol ${entry.symbol}`);
-    }
+    const candidateId = latestCandidateIdMap.get(entry.symbol) ?? null;
     return {
       ...entry,
       candidateId,
