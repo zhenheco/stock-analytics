@@ -31,6 +31,18 @@ Claude 會自動：
 2. 對照 §9 cold start v2 預期
 3. 產出報告到 `docs/investor/2026-05-16-v15-2week-review.md`
 
+Automation command（只在 2026-05-16 或之後跑 live）：
+
+```bash
+pnpm --filter worker v15:review -- --live
+```
+
+Dry-run / fixture 測試可用：
+
+```bash
+pnpm --filter worker v15:review -- --from-dir <fixture-dir> --output /tmp/v15-review.md
+```
+
 ---
 
 ## 1. 6 個 wrangler 查詢（複製貼上即跑）
