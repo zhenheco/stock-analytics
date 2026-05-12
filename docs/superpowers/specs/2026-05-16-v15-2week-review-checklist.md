@@ -14,7 +14,7 @@ v1.5 互動功能已實作，可在 2026-05-16 評估實際使用數據：
 - candidate remove / keep 不再依賴近期 `candidates` row；watchlist-only removal 也能發布互動卡。
 - candidate button 已有 consumed replay guard，重複點擊不會重複執行。
 - `/ask` 已走 Discord deferred ACK，再由 followup edit 回覆 NL router 結果，避免 3 秒 timeout。
-- Paper trading slash commands 已有 `/buy` / `/sell` / `/position` / `/liquidate` / `/pnl`。
+- Paper trading slash commands 已有 `/buy` / `/sell` / `/position` / `/liquidate` / `/pnl` / `/reset-paper`。
 - 停損停利目前是盤後收盤價檢查，不是盤中即時監控；交易 note 會記錄 `daily_close` 日期。
 
 評估報告要以這些行為為準；不要再把它們視為「待實作」功能。
@@ -90,6 +90,31 @@ FROM metrics_daily
 WHERE date > date('now', '-14 days')"
 ```
 
+### 1.1 輔助 audit 查詢（不算 #6 驗收的 6 個核心查詢）
+
+這兩個查詢用來支援 #10 / #11 的後續判斷；若時間很趕，先完成上面 6 個核心查詢與報告。
+
+```bash
+# A1 — decision reason 分布（看 reject / keep / remove 是否集中在某些理由）
+pnpm exec wrangler d1 execute stock-analytics --remote --command="
+SELECT action, COALESCE(reason_code, '(none)') AS reason_code, COUNT(*) AS cnt
+FROM decision_log
+WHERE created_at > datetime('now', '-14 days')
+GROUP BY action, reason_code
+ORDER BY action, cnt DESC"
+
+# A2 — pending action 消耗率（看確認流程是否被大量放棄或過期）
+pnpm exec wrangler d1 execute stock-analytics --remote --command="
+SELECT action_type,
+       COUNT(*) AS total,
+       SUM(CASE WHEN consumed_at IS NOT NULL THEN 1 ELSE 0 END) AS consumed,
+       SUM(CASE WHEN consumed_at IS NULL AND expires_at <= datetime('now') THEN 1 ELSE 0 END) AS expired_unconsumed
+FROM pending_actions
+WHERE created_at > datetime('now', '-14 days')
+GROUP BY action_type
+ORDER BY total DESC"
+```
+
 ---
 
 ## 2. 評估框架（spec §9 預期 vs 實際）
@@ -103,6 +128,13 @@ WHERE date > date('now', '-14 days')"
 | Paper trading 14 天交易 | ≥ 10 筆 | `____` 筆 | 達標→評估 v2 / 未達→先觀察 |
 | LLM 成本（14 天）| ≤ $5 | `$____` | 超→看是哪個 model 暴衝 |
 | 停損停利盤後觸發 | note 含 `daily_close` 且 webhook 標示收盤價 | `____` 筆 | 無觸發→正常；有觸發需抽查價格來源 |
+
+計算備註：
+- `accepted/rejected ratio` 以 Q1 的 accepted / rejected 類 status 為主；若 status 命名與實作不同，改用 Q2/A1 的 `decision_log.action` 補算。
+- `Watchlist 14 天淨換股` = Q2 `added_14d - removed_14d`，並同時看 current count 是否接近 100。
+- `Paper trading 14 天交易` 以 Q4 所有 side/source 的 `cnt` 加總；另看 `source IN ('stop_loss','take_profit')` 是否與停損停利指標相符。
+- `停損停利盤後觸發` 以 Q4 的 `source='stop_loss'/'take_profit'` 加總；抽查時確認 `paper_transactions.note` 仍含 `daily_close`。
+- `誤點客訴` 目前沒有獨立表；用 A1/A2 找異常模式，再人工對照 Discord 記錄。若要進 auto-execute，報告必須明寫「未觀察到誤點證據」或列出疑似案例。
 
 ---
 
