@@ -7,8 +7,8 @@ describe('v1.5 review report automation', () => {
   it('computes dashboard metrics from the review query rows', () => {
     const metrics = computeReviewMetrics({
       q1: [
-        { status: 'accepted', cnt: 4 },
-        { status: 'rejected', cnt: 6 },
+        { status: 'accepted', cnt: 99 },
+        { status: 'rejected', cnt: 474 },
         { status: 'pending', cnt: 2 },
       ],
       q2: [
@@ -27,7 +27,11 @@ describe('v1.5 review report automation', () => {
       ],
       q5: [{ user_id: 'u1', cash_balance: 880000, equity_value: 1030000, realized_pnl_total: 12000, total_pnl: 30000, total_pnl_pct: 3 }],
       q6: [{ haiku_total: 20, deepseek_total: 8, cost_usd_total: 2.4, days_with_data: 12 }],
-      a1: [{ action: 'remove', reason_code: 'stale', cnt: 2 }],
+      a1: [
+        { action: 'add', reason_code: 'candidate_digest', cnt: 3 },
+        { action: 'remove', reason_code: 'stale', cnt: 1 },
+        { action: 'ignore', reason_code: 'not_relevant', cnt: 6 },
+      ],
       a2: [{ action_type: 'paper_buy', total: 5, consumed: 4, expired_unconsumed: 1 }],
     });
 
@@ -42,6 +46,49 @@ describe('v1.5 review report automation', () => {
     expect(metrics.v2Recommendation).toBe('consider_after_user_confirmation');
   });
 
+  it('does not treat auto-rejected candidate rows as user decisions', () => {
+    const metrics = computeReviewMetrics({
+      q1: [{ status: 'rejected', cnt: 474 }],
+      q2: [{ bucket: 'current', cnt: 61 }, { bucket: 'added_14d', cnt: 0 }, { bucket: 'removed_14d', cnt: 0 }],
+      q3: [],
+      q4: [],
+      q5: [],
+      q6: [],
+      a1: [],
+      a2: [],
+    });
+
+    expect(metrics.accepted).toBe(0);
+    expect(metrics.rejected).toBe(0);
+    expect(metrics.candidateStatusRejected).toBe(474);
+    expect(metrics.acceptanceRate).toBe(0);
+  });
+
+  it('marks zero-cost LLM rows with calls as unverified', () => {
+    const rows = {
+      q1: [],
+      q2: [],
+      q3: [],
+      q4: [],
+      q5: [],
+      q6: [{ haiku_total: 0, deepseek_total: 500, cost_usd_total: 0, days_with_data: 10 }],
+      a1: [],
+      a2: [],
+    };
+    const metrics = computeReviewMetrics(rows);
+
+    expect(metrics.llmCallsDeepseek).toBe(500);
+    expect(metrics.llmCostVerified).toBe(false);
+
+    const report = buildReviewReport({
+      generatedAt: '2026-05-16T01:00:00.000Z',
+      rows,
+    });
+
+    expect(report).toContain('| LLM 成本（14 天） | <= $5 | $0.00 | 資料不足 |');
+    expect(report).toContain('metrics_daily 有 LLM call count 但成本為 0');
+  });
+
   it('renders a markdown report with decision recommendations', () => {
     const report = buildReviewReport({
       generatedAt: '2026-05-16T01:00:00.000Z',
@@ -52,7 +99,7 @@ describe('v1.5 review report automation', () => {
         q4: [{ side: 'buy', source: 'slash', cnt: 2, gross: 20000 }],
         q5: [],
         q6: [{ haiku_total: 5, deepseek_total: 1, cost_usd_total: 0.5, days_with_data: 2 }],
-        a1: [],
+        a1: [{ action: 'add', reason_code: 'candidate_digest', cnt: 1 }, { action: 'ignore', reason_code: 'not_relevant', cnt: 9 }],
         a2: [],
       },
     });
