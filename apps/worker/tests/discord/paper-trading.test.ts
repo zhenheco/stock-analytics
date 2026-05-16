@@ -34,6 +34,7 @@ function buildExecutionContext() {
 async function seedBaseData() {
   await env.DB.exec(`
     DELETE FROM pending_actions;
+    DELETE FROM paper_command_log;
     DELETE FROM paper_transactions;
     DELETE FROM paper_positions;
     DELETE FROM paper_account;
@@ -124,6 +125,32 @@ describe('paper trading slash interactions', () => {
       .first<{ qty: number; avg_cost: number }>();
     expect(position).toEqual({ qty: 100, avg_cost: 100.25 });
 
+    const commandLog = await env.DB
+      .prepare(
+        `SELECT command_name, kind, source, status, user_id, symbol
+           FROM paper_command_log
+          WHERE user_id = 'discord-user-1'
+          ORDER BY id`,
+      )
+      .all<{
+        command_name: string;
+        kind: string;
+        source: string;
+        status: string;
+        user_id: string;
+        symbol: string | null;
+      }>();
+    expect(commandLog.results).toEqual([
+      {
+        command_name: 'buy',
+        kind: 'trade',
+        source: 'slash',
+        status: 'pending',
+        user_id: 'discord-user-1',
+        symbol: '2330',
+      },
+    ]);
+
     expect(fetchMock).toHaveBeenCalledWith(
       'https://discord.com/api/v10/webhooks/app-123/interaction-token/messages/@original',
       expect.objectContaining({ method: 'PATCH' }),
@@ -162,6 +189,15 @@ describe('paper trading slash interactions', () => {
     expect(body.data.content).toContain('模擬持倉總覽');
     expect(body.data.content).toContain('2330 台積電');
     expect(body.data.content).toContain(DISCORD_REPLY_DISCLAIMER);
+
+    const commandLog = await env.DB
+      .prepare(`SELECT command_name, kind, status FROM paper_command_log WHERE command_name = 'position'`)
+      .first<{ command_name: string; kind: string; status: string }>();
+    expect(commandLog).toEqual({
+      command_name: 'position',
+      kind: 'query',
+      status: 'completed',
+    });
   });
 
   it('/sell returns confirm card and realizes pnl on confirm', async () => {
@@ -257,6 +293,15 @@ describe('paper trading slash interactions', () => {
     expect(body.data.content).toContain('模擬損益 (today)');
     expect(body.data.content).toContain('當前未實現');
     expect(body.data.content).toContain(DISCORD_REPLY_DISCLAIMER);
+
+    const commandLog = await env.DB
+      .prepare(`SELECT command_name, kind, status FROM paper_command_log WHERE command_name = 'pnl'`)
+      .first<{ command_name: string; kind: string; status: string }>();
+    expect(commandLog).toEqual({
+      command_name: 'pnl',
+      kind: 'query',
+      status: 'completed',
+    });
   });
 
   it('/reset-paper requires two confirmations before clearing user paper data', async () => {
@@ -292,6 +337,15 @@ describe('paper trading slash interactions', () => {
     expect(slashBody.data.content).toContain('模擬帳戶重設確認');
     const firstConfirmCustomId = slashBody.data.components?.[0]?.components[0]?.custom_id;
     expect(firstConfirmCustomId).toMatch(/^paper_confirm_\d+$/);
+
+    const resetCommandLog = await env.DB
+      .prepare(`SELECT command_name, kind, status FROM paper_command_log WHERE command_name = 'reset-paper'`)
+      .first<{ command_name: string; kind: string; status: string }>();
+    expect(resetCommandLog).toEqual({
+      command_name: 'reset-paper',
+      kind: 'reset',
+      status: 'pending',
+    });
 
     await handleInteraction(
       buildInteractionRequest({

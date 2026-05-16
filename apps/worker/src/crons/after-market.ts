@@ -12,6 +12,15 @@ function todayTpe(): string {
   return now.toISOString().slice(0, 10);
 }
 
+async function loadNumberPolicy(db: D1Database, key: string, fallback: number): Promise<number> {
+  const row = await db
+    .prepare(`SELECT value FROM replacement_policy WHERE key = ?`)
+    .bind(key)
+    .first<{ value: string }>();
+  const value = Number(row?.value ?? fallback);
+  return Number.isFinite(value) ? value : fallback;
+}
+
 export async function runAfterMarketFetch(
   env: Env,
   ctx?: ExecutionContext,
@@ -41,24 +50,33 @@ export async function runAfterMarketFetch(
       const hitRate = result.entityResolved.processed > 0
         ? result.entityResolved.matched / result.entityResolved.processed
         : 0;
+      const deepseekCostEstimateUsd = await loadNumberPolicy(
+        env.DB,
+        'llm_cost_deepseek_per_call_estimate_usd',
+        0,
+      );
+      const llmCostUsd = Number((result.summary.processed * deepseekCostEstimateUsd).toFixed(8));
 
       await env.DB.prepare(
         `INSERT INTO metrics_daily (
            date,
            clusters_formed,
            entity_resolution_hit_rate,
-           llm_calls_deepseek
-         ) VALUES (?, ?, ?, ?)
+           llm_calls_deepseek,
+           llm_cost_usd
+         ) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(date) DO UPDATE SET
            clusters_formed = clusters_formed + excluded.clusters_formed,
            entity_resolution_hit_rate = excluded.entity_resolution_hit_rate,
-           llm_calls_deepseek = llm_calls_deepseek + excluded.llm_calls_deepseek`,
+           llm_calls_deepseek = llm_calls_deepseek + excluded.llm_calls_deepseek,
+           llm_cost_usd = llm_cost_usd + excluded.llm_cost_usd`,
       )
         .bind(
           today,
           result.clustersInserted,
           hitRate,
           result.summary.processed,
+          llmCostUsd,
         )
         .run();
 

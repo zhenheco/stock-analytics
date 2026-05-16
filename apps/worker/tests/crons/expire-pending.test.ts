@@ -10,6 +10,7 @@ describe('expirePendingCandidates', () => {
     vi.restoreAllMocks();
     await env.DB.exec(`
       DELETE FROM pending_actions;
+      DELETE FROM trial_candidates;
       DELETE FROM candidates;
       DELETE FROM universe;
       DELETE FROM replacement_policy;
@@ -37,10 +38,17 @@ describe('expirePendingCandidates', () => {
            datetime('now', '-2 hours')
          )`,
       ),
+      env.DB.prepare(
+        `INSERT INTO trial_candidates (
+           symbol, status, reason_code, expires_at, updated_at
+         ) VALUES (
+           '2330', 'observed', 'candidate_digest', datetime('now', '-1 hour'), datetime('now', '-8 days')
+         )`,
+      ),
     ]);
   });
 
-  it('expires stale pending candidates, deletes expired pending actions, and sends a summary', async () => {
+  it('expires stale pending candidates, trial observations, deletes expired pending actions, and sends a summary', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     globalThis.fetch = fetchMock;
 
@@ -61,6 +69,12 @@ describe('expirePendingCandidates', () => {
       .prepare(`SELECT id FROM pending_actions WHERE custom_id = 'cand_add_42_2330'`)
       .first<{ id: number }>();
     expect(pendingAction).toBeNull();
+
+    const trialCandidate = await env.DB
+      .prepare(`SELECT status, decided_at FROM trial_candidates WHERE symbol = '2330'`)
+      .first<{ status: string; decided_at: string | null }>();
+    expect(trialCandidate?.status).toBe('expired');
+    expect(trialCandidate?.decided_at).not.toBeNull();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];

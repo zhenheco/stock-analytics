@@ -10,6 +10,7 @@ import seedPromptVersions from '../migrations/0006_seed_initial_prompt_versions.
 import ingestPipelineSchema from '../migrations/0007_ingest_pipeline_schema.sql?raw';
 import ecmSourceIndex from '../migrations/0008_ecm_source_index.sql?raw';
 import interactiveExtensions from '../migrations/0009_v15_interactive_extensions.sql?raw';
+import usageLoopObservability from '../migrations/0010_v16_usage_loop_observability.sql?raw';
 import { splitSqlStatements } from '../src/lib/split-sql';
 
 const orderedMigrations = [
@@ -22,6 +23,7 @@ const orderedMigrations = [
   ingestPipelineSchema,
   ecmSourceIndex,
   interactiveExtensions,
+  usageLoopObservability,
 ];
 
 let appliedMigrations: Promise<void> | null = null;

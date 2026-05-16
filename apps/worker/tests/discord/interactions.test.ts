@@ -44,6 +44,7 @@ describe('discord candidate interactions', () => {
       DELETE FROM pending_actions;
       DELETE FROM nl_intent_log;
       DELETE FROM decision_log;
+      DELETE FROM trial_candidates;
       DELETE FROM candidates;
       DELETE FROM stock_aliases;
       DELETE FROM watchlist;
@@ -52,6 +53,7 @@ describe('discord candidate interactions', () => {
     `);
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO replacement_policy (key, value) VALUES ('button_expire_hours', '24')`),
+      env.DB.prepare(`INSERT INTO replacement_policy (key, value) VALUES ('trial_candidate_expire_days', '7')`),
       env.DB.prepare(
         `INSERT INTO universe (symbol, name, market, is_active) VALUES ('2330', '台積電', 'TWSE', 1)`,
       ),
@@ -102,6 +104,10 @@ describe('discord candidate interactions', () => {
       .first<{ id: number }>();
     expect(candidateRow).not.toBeNull();
     const customId = `cand_add_${candidateRow!.id}_2330`;
+    await env.DB.prepare(
+      `INSERT INTO trial_candidates (symbol, candidate_id, status, reason_code, expires_at)
+       VALUES ('2330', ?, 'observed', 'candidate_digest', datetime('now', '+7 days'))`,
+    ).bind(candidateRow!.id).run();
 
     const response = await handleInteraction(
       buildInteractionRequest({
@@ -159,6 +165,12 @@ describe('discord candidate interactions', () => {
       reason_code: 'candidate_digest',
       actor: 'discord',
     });
+
+    const trialCandidate = await env.DB
+      .prepare(`SELECT status, decided_at FROM trial_candidates WHERE symbol = '2330'`)
+      .first<{ status: string; decided_at: string | null }>();
+    expect(trialCandidate?.status).toBe('graduated');
+    expect(trialCandidate?.decided_at).not.toBeNull();
 
     expect(fetchMock).toHaveBeenCalledWith(
       'https://discord.com/api/v10/webhooks/app-123/interaction-token/messages/@original',
@@ -373,6 +385,52 @@ describe('discord candidate interactions', () => {
       action: 'ignore',
       reason_code: 'keep_current',
       candidate_id: null,
+      actor: 'discord',
+    });
+  });
+
+  it('puts an add candidate into trial observation for cand_observe', async () => {
+    const { ctx } = buildExecutionContext();
+    const candidateRow = await env.DB
+      .prepare(`SELECT id FROM candidates WHERE symbol = '2330'`)
+      .first<{ id: number }>();
+
+    const action = parseCandidateComponentAction(`cand_observe_${candidateRow!.id}_2330`, undefined);
+    expect(action).toEqual({
+      kind: 'observe',
+      candidateId: candidateRow!.id,
+      symbol: '2330',
+      customId: `cand_observe_${candidateRow!.id}_2330`,
+      actionType: 'watchlist_observe',
+    });
+
+    const message = await processCandidateAction(env, ctx, action!);
+
+    expect(message).toContain('👀 已將 2330 台積電 放入 7 天觀察');
+
+    const trialCandidate = await env.DB
+      .prepare(
+        `SELECT status, reason_code, expires_at
+           FROM trial_candidates
+          WHERE symbol = '2330'`,
+      )
+      .first<{ status: string; reason_code: string; expires_at: string | null }>();
+    expect(trialCandidate?.status).toBe('observed');
+    expect(trialCandidate?.reason_code).toBe('candidate_digest');
+    expect(trialCandidate?.expires_at).not.toBeNull();
+
+    const decision = await env.DB
+      .prepare(
+        `SELECT action, reason_code, actor
+           FROM decision_log
+          WHERE symbol = '2330'
+          ORDER BY id DESC
+          LIMIT 1`,
+      )
+      .first<{ action: string; reason_code: string; actor: string }>();
+    expect(decision).toEqual({
+      action: 'ignore',
+      reason_code: 'observe_first',
       actor: 'discord',
     });
   });

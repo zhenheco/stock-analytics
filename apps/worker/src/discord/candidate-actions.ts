@@ -58,6 +58,10 @@ export function buildCandidateRejectCustomId(candidateId: number, symbol: string
   return `cand_reject_${candidateId}_${symbol}`;
 }
 
+export function buildCandidateObserveCustomId(candidateId: number, symbol: string): string {
+  return `cand_observe_${candidateId}_${symbol}`;
+}
+
 export function buildCandidateRemoveCustomId(
   candidateId: number | null,
   symbol: string,

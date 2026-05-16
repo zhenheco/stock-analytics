@@ -105,18 +105,24 @@ describe('handleAskCommand', () => {
 
     const log = await env.DB
       .prepare(
-        `SELECT parsed_intent, confidence, executed
+        `SELECT parsed_intent, confidence, executed, outcome_reason, completed_at
          FROM nl_intent_log
          WHERE user_id = 'user-low'
          ORDER BY id DESC
          LIMIT 1`,
       )
-      .first<{ parsed_intent: string; confidence: number; executed: number }>();
-    expect(log).toEqual({
-      parsed_intent: 'track',
-      confidence: 0.69,
-      executed: 0,
-    });
+      .first<{
+        parsed_intent: string;
+        confidence: number;
+        executed: number;
+        outcome_reason: string;
+        completed_at: string | null;
+      }>();
+    expect(log?.parsed_intent).toBe('track');
+    expect(log?.confidence).toBe(0.69);
+    expect(log?.executed).toBe(0);
+    expect(log?.outcome_reason).toBe('low_confidence');
+    expect(log?.completed_at).not.toBeNull();
   });
 
   it('creates a pending confirm card for medium confidence', async () => {
@@ -139,6 +145,19 @@ describe('handleAskCommand', () => {
       .prepare(`SELECT COUNT(*) AS count FROM pending_actions WHERE user_id = 'user-mid'`)
       .first<{ count: number }>();
     expect(pendingCount?.count).toBe(1);
+    const log = await env.DB
+      .prepare(
+        `SELECT outcome_reason, completed_at
+           FROM nl_intent_log
+          WHERE user_id = 'user-mid'
+          ORDER BY id DESC
+          LIMIT 1`,
+      )
+      .first<{ outcome_reason: string; completed_at: string | null }>();
+    expect(log).toEqual({
+      outcome_reason: 'pending_confirmation',
+      completed_at: null,
+    });
   });
 
   it('directly executes high-confidence track and marks executed=1', async () => {
@@ -168,14 +187,16 @@ describe('handleAskCommand', () => {
 
     const log = await env.DB
       .prepare(
-        `SELECT executed
+        `SELECT executed, outcome_reason, completed_at
          FROM nl_intent_log
          WHERE user_id = 'user-high'
          ORDER BY id DESC
          LIMIT 1`,
       )
-      .first<{ executed: number }>();
+      .first<{ executed: number; outcome_reason: string; completed_at: string | null }>();
     expect(log?.executed).toBe(1);
+    expect(log?.outcome_reason).toBe('executed');
+    expect(log?.completed_at).not.toBeNull();
   });
 
   it('still creates confirm for high-confidence paper_buy', async () => {

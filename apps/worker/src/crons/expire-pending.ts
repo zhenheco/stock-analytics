@@ -7,6 +7,7 @@ interface CandidateIdRow {
 
 interface PendingActionIdRow {
   id: number;
+  custom_id: string;
 }
 
 interface PolicyValueRow {
@@ -65,6 +66,18 @@ export async function expirePendingCandidates(
     .all<CandidateIdRow>();
   const expiredCandidateIds = expiredCandidateRows.results.map((row) => row.id);
 
+  await env.DB
+    .prepare(
+      `UPDATE trial_candidates
+          SET status = 'expired',
+              decided_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'observed'
+          AND expires_at IS NOT NULL
+          AND unixepoch(expires_at) <= unixepoch('now')`,
+    )
+    .run();
+
   if (expiredCandidateIds.length > 0) {
     await env.DB
       .prepare(
@@ -79,15 +92,26 @@ export async function expirePendingCandidates(
 
   const expiredPendingActionRows = await env.DB
     .prepare(
-      `SELECT id
+      `SELECT id, custom_id
        FROM pending_actions
        WHERE consumed_at IS NULL
          AND unixepoch(expires_at) <= unixepoch('now')`,
     )
     .all<PendingActionIdRow>();
   const expiredPendingActionIds = expiredPendingActionRows.results.map((row) => row.id);
+  const expiredPendingCustomIds = expiredPendingActionRows.results.map((row) => row.custom_id);
 
   if (expiredPendingActionIds.length > 0) {
+    await env.DB
+      .prepare(
+        `UPDATE candidate_digest_actions
+            SET status = 'expired',
+                expired_at = CURRENT_TIMESTAMP
+          WHERE custom_id IN (SELECT value FROM json_each(?))
+            AND status = 'sent'`,
+      )
+      .bind(JSON.stringify(expiredPendingCustomIds))
+      .run();
     await env.DB
       .prepare(
         `DELETE FROM pending_actions

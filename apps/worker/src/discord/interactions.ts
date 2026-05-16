@@ -80,6 +80,13 @@ type CandidateComponentAction =
       actionType: 'watchlist_ignore';
     }
   | {
+      kind: 'observe';
+      candidateId: number;
+      symbol: string;
+      customId: string;
+      actionType: 'watchlist_observe';
+    }
+  | {
       kind: 'remove';
       candidateId: number | null;
       symbol: string;
@@ -170,6 +177,17 @@ function parseCandidateComponentAction(
       customId,
       reasonCode,
       actionType: 'watchlist_ignore',
+    };
+  }
+
+  const observeMatch = customId.match(/^cand_observe_(\d+)_([A-Z0-9]+)$/);
+  if (observeMatch) {
+    return {
+      kind: 'observe',
+      candidateId: parseInt(observeMatch[1]!, 10),
+      symbol: observeMatch[2]!,
+      customId,
+      actionType: 'watchlist_observe',
     };
   }
 
@@ -466,6 +484,61 @@ async function updateCandidateDecisionStatus(
   return candidateId;
 }
 
+async function markCandidateDigestActionConsumed(
+  db: D1Database,
+  customId: string,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE candidate_digest_actions
+          SET status = 'consumed',
+              clicked_at = CURRENT_TIMESTAMP
+        WHERE custom_id = ?`,
+    )
+    .bind(customId)
+    .run();
+}
+
+async function maybeBlockRepeatedlyIgnoredCandidate(
+  db: D1Database,
+  symbol: string,
+): Promise<void> {
+  const policy = await db
+    .prepare(`SELECT value FROM replacement_policy WHERE key = 'candidate_ignore_block_threshold'`)
+    .first<{ value: string }>();
+  const threshold = Number(policy?.value ?? '3');
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS cnt
+         FROM decision_log
+        WHERE symbol = ?
+          AND action = 'ignore'`,
+    )
+    .bind(symbol)
+    .first<{ cnt: number }>();
+  if (Number(row?.cnt ?? 0) < threshold) {
+    return;
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO trial_candidates (
+         symbol,
+         status,
+         reason_code,
+         decided_at,
+         updated_at
+       ) VALUES (?, 'blocked', 'repeated_ignore', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+       ON CONFLICT(symbol) DO UPDATE SET
+         status = 'blocked',
+         reason_code = 'repeated_ignore',
+         decided_at = CURRENT_TIMESTAMP,
+         updated_at = CURRENT_TIMESTAMP`,
+    )
+    .bind(symbol)
+    .run();
+}
+
 async function processCandidateAction(
   env: Env,
   ctx: ExecutionContext,
@@ -514,6 +587,20 @@ async function processCandidateAction(
       .bind(action.symbol, candidateId)
       .run();
 
+    await env.DB
+      .prepare(
+        `UPDATE trial_candidates
+            SET status = 'graduated',
+                candidate_id = ?,
+                reason_code = 'candidate_digest',
+                decided_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+          WHERE symbol = ?
+            AND status = 'observed'`,
+      )
+      .bind(candidateId, action.symbol)
+      .run();
+
     if (!existing) {
       ctx.waitUntil(
         runOnboardingAnalysis(env, action.symbol).catch((err: unknown) => {
@@ -543,8 +630,55 @@ async function processCandidateAction(
       )
       .bind(action.symbol, action.reasonCode, candidateId)
       .run();
+    await maybeBlockRepeatedlyIgnoredCandidate(env.DB, action.symbol);
 
     return `🚫 已忽略 ${action.symbol} ${name}，原因：${reasonCodeLabel(action.reasonCode)}。`;
+  }
+
+  if (action.kind === 'observe') {
+    const candidate = await findCandidateContext(env.DB, action.candidateId, action.symbol);
+    const name = candidate?.name ?? action.symbol;
+    const candidateId = await updateCandidateDecisionStatus(
+      env.DB,
+      action.candidateId,
+      action.symbol,
+      'rejected',
+    );
+    const expireDaysRow = await env.DB
+      .prepare(`SELECT value FROM replacement_policy WHERE key = 'trial_candidate_expire_days'`)
+      .first<{ value: string }>();
+    const expireDays = Number(expireDaysRow?.value ?? '7');
+
+    await env.DB
+      .prepare(
+        `INSERT INTO trial_candidates (
+           symbol,
+           candidate_id,
+           status,
+           reason_code,
+           expires_at,
+           updated_at
+         ) VALUES (?, ?, 'observed', 'candidate_digest', datetime('now', ?), CURRENT_TIMESTAMP)
+         ON CONFLICT(symbol) DO UPDATE SET
+           candidate_id = excluded.candidate_id,
+           status = 'observed',
+           reason_code = 'candidate_digest',
+           expires_at = excluded.expires_at,
+           decided_at = NULL,
+           updated_at = CURRENT_TIMESTAMP`,
+      )
+      .bind(action.symbol, candidateId, `+${expireDays} days`)
+      .run();
+
+    await env.DB
+      .prepare(
+        `INSERT INTO decision_log (symbol, action, reason_code, candidate_id, actor)
+         VALUES (?, 'ignore', 'observe_first', ?, 'discord')`,
+      )
+      .bind(action.symbol, candidateId)
+      .run();
+
+    return `👀 已將 ${action.symbol} ${name} 放入 ${expireDays} 天觀察。`;
   }
 
   if (action.kind === 'remove') {
@@ -644,6 +778,7 @@ async function processCandidateComponentInteraction(
   try {
     const message = await processCandidateAction(env, ctx, action);
     await markPendingActionConsumed(env.DB, action.customId);
+    await markCandidateDigestActionConsumed(env.DB, action.customId);
     await editDeferredInteractionMessage(applicationId, interactionToken, message);
   } catch (err) {
     await releasePendingAction(env.DB, action.customId);

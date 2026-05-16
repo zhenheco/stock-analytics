@@ -2,6 +2,7 @@ import type { Env } from '../env';
 import {
   buildCandidateAddCustomId,
   buildCandidateKeepCustomId,
+  buildCandidateObserveCustomId,
   buildCandidateRejectCustomId,
   buildCandidateRemoveCustomId,
   CANDIDATE_REJECT_OPTIONS,
@@ -40,6 +41,7 @@ interface DigestResponse {
   sent: true;
   addCount: number;
   removeCount: number;
+  summarizedCount: number;
 }
 
 interface DiscordMessage {
@@ -60,6 +62,13 @@ interface NamedAddCandidate extends ScoredCandidate {
 interface NamedRemoveEntry extends WatchlistEntry {
   candidateId: number | null;
   name: string;
+}
+
+interface DigestSelection {
+  fullAddList: NamedAddCandidate[];
+  fullRemoveList: NamedRemoveEntry[];
+  summarizedAddList: NamedAddCandidate[];
+  summarizedRemoveList: NamedRemoveEntry[];
 }
 
 function todayTpe(): string {
@@ -120,6 +129,8 @@ function candidateRemoveReason(
 function buildDigestDescription(args: {
   addList: NamedAddCandidate[];
   removeList: NamedRemoveEntry[];
+  summarizedAddList?: NamedAddCandidate[];
+  summarizedRemoveList?: NamedRemoveEntry[];
   dailyMaxNew: number;
   candidateCount: number;
 }): string {
@@ -134,6 +145,19 @@ function buildDigestDescription(args: {
       `${entry.symbol} ${entry.name}  [信心 ${entry.confidence} · 已 ${daysSince(entry.lastEvidenceAt)} 天無新證據]`
     )).join('\n')
     : '今日無建議移除';
+  const summarizedCount = (args.summarizedAddList?.length ?? 0)
+    + (args.summarizedRemoveList?.length ?? 0);
+  const overflowSection = summarizedCount > 0
+    ? [
+      `其餘 ${summarizedCount} 個建議已折疊：`,
+      ...(args.summarizedAddList ?? []).map((candidate) => (
+        `- 新增觀察：${candidate.symbol} ${candidate.name} [分數 ${candidate.totalScore.toFixed(1)}]`
+      )),
+      ...(args.summarizedRemoveList ?? []).map((entry) => (
+        `- 移除候選：${entry.symbol} ${entry.name} [信心 ${entry.confidence}]`
+      )),
+    ].join('\n')
+    : '無折疊建議';
 
   return [
     `✨ 建議新增（${args.addList.length} / ${args.dailyMaxNew} 個名額）`,
@@ -142,8 +166,10 @@ function buildDigestDescription(args: {
     `⚠️ 建議移除（${args.removeList.length} 支）`,
     removeSection,
     '',
+    overflowSection,
+    '',
     `📈 Metrics：今日候選 ${args.candidateCount} 支`,
-    '下方卡片可直接執行加入 / 忽略 / 移除 / 保留。',
+    '下方卡片只放最重要決策，可直接執行加入 / 先觀察 / 忽略 / 移除 / 保留。',
   ].join('\n');
 }
 
@@ -151,6 +177,8 @@ function buildSummaryPayload(args: {
   date: string;
   addList: NamedAddCandidate[];
   removeList: NamedRemoveEntry[];
+  summarizedAddList: NamedAddCandidate[];
+  summarizedRemoveList: NamedRemoveEntry[];
   dailyMaxNew: number;
   candidateCount: number;
 }): Record<string, unknown> {
@@ -199,6 +227,12 @@ function buildAddCandidatePayload(candidate: NamedAddCandidate): Record<string, 
             label: '➕ 加入',
             custom_id: buildCandidateAddCustomId(candidate.candidateId, candidate.symbol),
           },
+          {
+            type: 2,
+            style: 2,
+            label: '👀 先觀察',
+            custom_id: buildCandidateObserveCustomId(candidate.candidateId, candidate.symbol),
+          },
         ],
       },
       {
@@ -213,6 +247,36 @@ function buildAddCandidatePayload(candidate: NamedAddCandidate): Record<string, 
         ],
       },
     ],
+  };
+}
+
+export function selectDigestCards(
+  addList: NamedAddCandidate[],
+  removeList: NamedRemoveEntry[],
+  maxFullCards: number,
+): DigestSelection {
+  const limit = Math.max(1, Math.floor(maxFullCards));
+  const combined = [
+    ...addList.map((entry) => ({ kind: 'add' as const, entry, score: entry.totalScore })),
+    ...removeList.map((entry) => ({
+      kind: 'remove' as const,
+      entry,
+      score: 10 - Math.max(0, Math.min(1, entry.confidence)) * 10,
+    })),
+  ].sort((a, b) => b.score - a.score);
+  const full = combined.slice(0, limit);
+  const fullAddSymbols = new Set(
+    full.filter((item) => item.kind === 'add').map((item) => item.entry.symbol),
+  );
+  const fullRemoveSymbols = new Set(
+    full.filter((item) => item.kind === 'remove').map((item) => item.entry.symbol),
+  );
+
+  return {
+    fullAddList: addList.filter((entry) => fullAddSymbols.has(entry.symbol)),
+    fullRemoveList: removeList.filter((entry) => fullRemoveSymbols.has(entry.symbol)),
+    summarizedAddList: addList.filter((entry) => !fullAddSymbols.has(entry.symbol)),
+    summarizedRemoveList: removeList.filter((entry) => !fullRemoveSymbols.has(entry.symbol)),
   };
 }
 
@@ -287,6 +351,109 @@ async function syncCandidateStatusesForDigest(
   }
 }
 
+async function loadNumberPolicy(
+  db: D1Database,
+  key: string,
+  fallback: number,
+): Promise<number> {
+  const row = await db
+    .prepare('SELECT value FROM replacement_policy WHERE key = ?')
+    .bind(key)
+    .first<{ value: string }>();
+  const parsed = Number(row?.value ?? fallback);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function getLastRowId(result: Awaited<ReturnType<D1PreparedStatement['run']>>): number {
+  const id = Number(result.meta.last_row_id ?? 0);
+  if (!Number.isInteger(id) || id < 1) {
+    throw new Error('failed to obtain inserted row id');
+  }
+  return id;
+}
+
+async function createDigestRun(
+  db: D1Database,
+  args: {
+    runDate: string;
+    candidateCount: number;
+    fullCardCount: number;
+    summarizedCardCount: number;
+  },
+): Promise<number> {
+  const result = await db
+    .prepare(
+      `INSERT INTO candidate_digest_runs (
+         run_date,
+         sent,
+         full_card_count,
+         summarized_card_count,
+         candidate_count
+       ) VALUES (?, 0, ?, ?, ?)`,
+    )
+    .bind(
+      args.runDate,
+      args.fullCardCount,
+      args.summarizedCardCount,
+      args.candidateCount,
+    )
+    .run();
+  return getLastRowId(result);
+}
+
+async function markDigestRunSent(
+  db: D1Database,
+  digestRunId: number,
+  discordMessageId: string | null,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE candidate_digest_runs
+          SET sent = 1,
+              discord_message_id = ?,
+              sent_at = CURRENT_TIMESTAMP
+        WHERE id = ?`,
+    )
+    .bind(discordMessageId, digestRunId)
+    .run();
+}
+
+async function insertDigestAction(
+  db: D1Database,
+  args: {
+    digestRunId: number;
+    candidateId: number | null;
+    symbol: string;
+    actionKind: 'add' | 'reject' | 'remove' | 'keep' | 'observe';
+    customId: string;
+    cardKind: 'full' | 'summary';
+    discordMessageId?: string | null;
+  },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO candidate_digest_actions (
+         digest_run_id,
+         candidate_id,
+         symbol,
+         action_kind,
+         custom_id,
+         card_kind,
+         discord_message_id
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      args.digestRunId,
+      args.candidateId,
+      args.symbol,
+      args.actionKind,
+      args.customId,
+      args.cardKind,
+      args.discordMessageId ?? null,
+    )
+    .run();
+}
+
 async function sendWebhookPayload(
   env: Env,
   payload: Record<string, unknown>,
@@ -343,12 +510,29 @@ export async function publishCandidateDigest(env: Env): Promise<DigestResponse> 
   ]);
 
   const candidates = candidateRows.results.map(toScoredCandidate);
-  const replacement = applyReplacementPolicy(watchlistRows.results, candidates, policy);
-
-  await syncCandidateStatusesForDigest(
-    env.DB,
-    date,
-    replacement.addList.map((candidate) => candidate.symbol),
+  const blockThreshold = await loadNumberPolicy(env.DB, 'candidate_ignore_block_threshold', 3);
+  const ignoredRows = await env.DB.prepare(
+    `SELECT symbol, COUNT(*) AS cnt
+       FROM decision_log
+      WHERE action = 'ignore'
+      GROUP BY symbol
+     HAVING cnt >= ?`,
+  )
+    .bind(blockThreshold)
+    .all<{ symbol: string; cnt: number }>();
+  const blockedRows = await env.DB.prepare(
+    `SELECT symbol
+       FROM trial_candidates
+      WHERE status = 'blocked'`,
+  ).all<{ symbol: string }>();
+  const suppressedSymbols = new Set([
+    ...ignoredRows.results.map((row) => row.symbol),
+    ...blockedRows.results.map((row) => row.symbol),
+  ]);
+  const replacement = applyReplacementPolicy(
+    watchlistRows.results,
+    candidates.filter((candidate) => !suppressedSymbols.has(candidate.symbol)),
+    policy,
   );
 
   const clusterIds = new Set<string>();
@@ -424,26 +608,113 @@ export async function publishCandidateDigest(env: Env): Promise<DigestResponse> 
     };
   });
 
-  await sendWebhookPayload(env, buildSummaryPayload({
+  const maxFullCards = await loadNumberPolicy(env.DB, 'digest_full_card_limit', 3);
+  const selection = selectDigestCards(namedAddList, namedRemoveList, maxFullCards);
+  await syncCandidateStatusesForDigest(
+    env.DB,
     date,
-    addList: namedAddList,
-    removeList: namedRemoveList,
+    selection.fullAddList.map((candidate) => candidate.symbol),
+  );
+  const summarizedCount = selection.summarizedAddList.length + selection.summarizedRemoveList.length;
+  const digestRunId = await createDigestRun(env.DB, {
+    runDate: date,
+    candidateCount: candidateRows.results.length,
+    fullCardCount: selection.fullAddList.length + selection.fullRemoveList.length,
+    summarizedCardCount: summarizedCount,
+  });
+
+  const summaryMessage = await sendWebhookPayload(env, buildSummaryPayload({
+    date,
+    addList: selection.fullAddList,
+    removeList: selection.fullRemoveList,
+    summarizedAddList: selection.summarizedAddList,
+    summarizedRemoveList: selection.summarizedRemoveList,
     dailyMaxNew: policy.dailyMaxNew,
     candidateCount: candidateRows.results.length,
   }));
+  await markDigestRunSent(env.DB, digestRunId, summaryMessage.id ?? null);
 
-  for (const candidate of namedAddList) {
-    await sendWebhookPayload(env, buildAddCandidatePayload(candidate));
+  for (const candidate of selection.fullAddList) {
+    const message = await sendWebhookPayload(env, buildAddCandidatePayload(candidate));
+    await insertDigestAction(env.DB, {
+      digestRunId,
+      candidateId: candidate.candidateId,
+      symbol: candidate.symbol,
+      actionKind: 'add',
+      customId: buildCandidateAddCustomId(candidate.candidateId, candidate.symbol),
+      cardKind: 'full',
+      discordMessageId: message.id,
+    });
+    await insertDigestAction(env.DB, {
+      digestRunId,
+      candidateId: candidate.candidateId,
+      symbol: candidate.symbol,
+      actionKind: 'observe',
+      customId: buildCandidateObserveCustomId(candidate.candidateId, candidate.symbol),
+      cardKind: 'full',
+      discordMessageId: message.id,
+    });
+    await insertDigestAction(env.DB, {
+      digestRunId,
+      candidateId: candidate.candidateId,
+      symbol: candidate.symbol,
+      actionKind: 'reject',
+      customId: buildCandidateRejectCustomId(candidate.candidateId, candidate.symbol),
+      cardKind: 'full',
+      discordMessageId: message.id,
+    });
   }
 
-  for (const entry of namedRemoveList) {
-    await sendWebhookPayload(env, buildRemoveCandidatePayload(entry, policy));
+  for (const entry of selection.fullRemoveList) {
+    const reasonCode = candidateRemoveReason(entry, policy);
+    const message = await sendWebhookPayload(env, buildRemoveCandidatePayload(entry, policy));
+    await insertDigestAction(env.DB, {
+      digestRunId,
+      candidateId: entry.candidateId,
+      symbol: entry.symbol,
+      actionKind: 'remove',
+      customId: buildCandidateRemoveCustomId(entry.candidateId, entry.symbol, reasonCode),
+      cardKind: 'full',
+      discordMessageId: message.id,
+    });
+    await insertDigestAction(env.DB, {
+      digestRunId,
+      candidateId: entry.candidateId,
+      symbol: entry.symbol,
+      actionKind: 'keep',
+      customId: buildCandidateKeepCustomId(entry.candidateId, entry.symbol),
+      cardKind: 'full',
+      discordMessageId: message.id,
+    });
+  }
+
+  for (const candidate of selection.summarizedAddList) {
+    await insertDigestAction(env.DB, {
+      digestRunId,
+      candidateId: candidate.candidateId,
+      symbol: candidate.symbol,
+      actionKind: 'add',
+      customId: `summary_cand_add_${candidate.candidateId}_${candidate.symbol}`,
+      cardKind: 'summary',
+    });
+  }
+
+  for (const entry of selection.summarizedRemoveList) {
+    await insertDigestAction(env.DB, {
+      digestRunId,
+      candidateId: entry.candidateId,
+      symbol: entry.symbol,
+      actionKind: 'remove',
+      customId: `summary_cand_remove_${entry.candidateId ?? 'wl'}_${entry.symbol}`,
+      cardKind: 'summary',
+    });
   }
 
   return {
     sent: true,
-    addCount: namedAddList.length,
-    removeCount: namedRemoveList.length,
+    addCount: selection.fullAddList.length,
+    removeCount: selection.fullRemoveList.length,
+    summarizedCount,
   };
 }
 

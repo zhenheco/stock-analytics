@@ -21,6 +21,9 @@ describe('publishCandidateDigest', () => {
     await applyAllMigrations(env.DB);
     vi.restoreAllMocks();
     await env.DB.exec(`
+      DELETE FROM candidate_digest_actions;
+      DELETE FROM candidate_digest_runs;
+      DELETE FROM trial_candidates;
       DELETE FROM pending_actions;
       DELETE FROM decision_log;
       DELETE FROM candidates;
@@ -108,6 +111,7 @@ describe('publishCandidateDigest', () => {
       sent: true,
       addCount: 2,
       removeCount: 1,
+      summarizedCount: 0,
     });
     expect(fetchMock).toHaveBeenCalledTimes(4);
 
@@ -126,7 +130,7 @@ describe('publishCandidateDigest', () => {
     expect(summaryPayload.embeds[0]!.footer?.text).toBe(DISCORD_REPLY_DISCLAIMER);
 
     const candidateRows = await env.DB.prepare(
-      `SELECT id, symbol FROM candidates WHERE symbol IN ('2330', '2454') ORDER BY symbol`,
+      `SELECT id, symbol FROM candidates WHERE symbol IN ('2317', '2330', '2454') ORDER BY symbol`,
     ).all<{ id: number; symbol: string }>();
     const candidateIdBySymbol = new Map(
       candidateRows.results.map((row) => [row.symbol, row.id] as const),
@@ -140,6 +144,9 @@ describe('publishCandidateDigest', () => {
     expect(addPayload.embeds[0]!.description).toContain('📰 相關事件：AI 伺服器需求升溫 / 消費性電子復甦');
     expect(addPayload.components[0]!.components[0]!.custom_id).toBe(
       `cand_add_${candidateIdBySymbol.get('2330')}_2330`,
+    );
+    expect(addPayload.components[0]!.components[1]!.custom_id).toBe(
+      `cand_observe_${candidateIdBySymbol.get('2330')}_2330`,
     );
     expect(addPayload.components[1]!.components[0]!.custom_id).toBe(
       `cand_reject_${candidateIdBySymbol.get('2330')}_2330`,
@@ -166,6 +173,83 @@ describe('publishCandidateDigest', () => {
       { symbol: '2317', status: 'pending' },
       { symbol: '2330', status: 'pending' },
     ]);
+
+    const digestRun = await env.DB.prepare(
+      `SELECT sent, full_card_count, summarized_card_count, candidate_count
+         FROM candidate_digest_runs`,
+    ).first<{
+      sent: number;
+      full_card_count: number;
+      summarized_card_count: number;
+      candidate_count: number;
+    }>();
+    expect(digestRun).toEqual({
+      sent: 1,
+      full_card_count: 3,
+      summarized_card_count: 0,
+      candidate_count: 2,
+    });
+
+    const actionRows = await env.DB.prepare(
+      `SELECT action_kind, custom_id, card_kind, status
+         FROM candidate_digest_actions
+        ORDER BY action_kind, symbol`,
+    ).all<{
+      action_kind: string;
+      custom_id: string;
+      card_kind: string;
+      status: string;
+    }>();
+    expect(actionRows.results).toEqual([
+      {
+        action_kind: 'add',
+        custom_id: `cand_add_${candidateIdBySymbol.get('2317')}_2317`,
+        card_kind: 'full',
+        status: 'sent',
+      },
+      {
+        action_kind: 'add',
+        custom_id: `cand_add_${candidateIdBySymbol.get('2330')}_2330`,
+        card_kind: 'full',
+        status: 'sent',
+      },
+      {
+        action_kind: 'keep',
+        custom_id: `cand_keep_${candidateIdBySymbol.get('2454')}_2454`,
+        card_kind: 'full',
+        status: 'sent',
+      },
+      {
+        action_kind: 'observe',
+        custom_id: `cand_observe_${candidateIdBySymbol.get('2317')}_2317`,
+        card_kind: 'full',
+        status: 'sent',
+      },
+      {
+        action_kind: 'observe',
+        custom_id: `cand_observe_${candidateIdBySymbol.get('2330')}_2330`,
+        card_kind: 'full',
+        status: 'sent',
+      },
+      {
+        action_kind: 'reject',
+        custom_id: `cand_reject_${candidateIdBySymbol.get('2317')}_2317`,
+        card_kind: 'full',
+        status: 'sent',
+      },
+      {
+        action_kind: 'reject',
+        custom_id: `cand_reject_${candidateIdBySymbol.get('2330')}_2330`,
+        card_kind: 'full',
+        status: 'sent',
+      },
+      {
+        action_kind: 'remove',
+        custom_id: `cand_remove_${candidateIdBySymbol.get('2454')}_2454_no_confidence`,
+        card_kind: 'full',
+        status: 'sent',
+      },
+    ]);
   });
 
   it('publishes removal cards for watchlist entries without candidate rows', async () => {
@@ -184,6 +268,7 @@ describe('publishCandidateDigest', () => {
       sent: true,
       addCount: 2,
       removeCount: 1,
+      summarizedCount: 0,
     });
     expect(fetchMock).toHaveBeenCalledTimes(4);
 
@@ -208,5 +293,37 @@ describe('publishCandidateDigest', () => {
     await expect(publishCandidateDigest(env)).rejects.toThrow(
       'candidate digest webhook failed: 429',
     );
+  });
+
+  it('summarizes overflow cards when the digest full-card limit is lower than suggestions', async () => {
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO replacement_policy (key, value) VALUES ('digest_full_card_limit', '1')`,
+    ).run();
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(
+      new Response(JSON.stringify({ id: 'digest-1' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    ));
+    globalThis.fetch = fetchMock;
+
+    const result = await publishCandidateDigest(env);
+
+    expect(result).toEqual({
+      sent: true,
+      addCount: 1,
+      removeCount: 0,
+      summarizedCount: 2,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const summaryPayload = JSON.parse((fetchMock.mock.calls[0]![1].body as string) ?? '{}') as {
+      embeds: Array<{ description: string }>;
+    };
+    expect(summaryPayload.embeds[0]!.description).toContain('其餘 2 個建議已折疊');
+
+    const run = await env.DB.prepare(
+      `SELECT full_card_count, summarized_card_count FROM candidate_digest_runs`,
+    ).first<{ full_card_count: number; summarized_card_count: number }>();
+    expect(run).toEqual({ full_card_count: 1, summarized_card_count: 2 });
   });
 });

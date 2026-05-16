@@ -28,6 +28,7 @@ describe('POST /admin/digest/send', () => {
       sent: true,
       addCount: 2,
       removeCount: 1,
+      summarizedCount: 0,
     });
     const token = (env as unknown as { ADMIN_BEARER_TOKEN: string }).ADMIN_BEARER_TOKEN;
     const req = new Request('https://x/admin/digest/send', {
@@ -40,11 +41,11 @@ describe('POST /admin/digest/send', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       ok: boolean;
-      result: { sent: boolean; addCount: number; removeCount: number };
+      result: { sent: boolean; addCount: number; removeCount: number; summarizedCount: number };
     };
     expect(body).toEqual({
       ok: true,
-      result: { sent: true, addCount: 2, removeCount: 1 },
+      result: { sent: true, addCount: 2, removeCount: 1, summarizedCount: 0 },
     });
   });
 });

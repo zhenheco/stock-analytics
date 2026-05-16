@@ -72,6 +72,7 @@ describe('runAfterMarketFetch pipeline integration', () => {
         sent: true,
         addCount: 2,
         removeCount: 1,
+        summarizedCount: 0,
       };
     });
     const consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -96,7 +97,7 @@ describe('runAfterMarketFetch pipeline integration', () => {
     );
 
     const row = await env.DB.prepare(
-      `SELECT clusters_formed, entity_resolution_hit_rate, llm_calls_deepseek
+      `SELECT clusters_formed, entity_resolution_hit_rate, llm_calls_deepseek, llm_cost_usd
          FROM metrics_daily
         ORDER BY date DESC
         LIMIT 1`,
@@ -104,12 +105,14 @@ describe('runAfterMarketFetch pipeline integration', () => {
       clusters_formed: number;
       entity_resolution_hit_rate: number;
       llm_calls_deepseek: number;
+      llm_cost_usd: number;
     }>();
 
     expect(row).toEqual({
       clusters_formed: 3,
       entity_resolution_hit_rate: 0.8,
       llm_calls_deepseek: 3,
+      llm_cost_usd: 0.0006,
     });
   });
 });

@@ -183,6 +183,7 @@ async function updateNlIntentLog(
   logId: number,
   routerResult: HaikuRouterResult,
   validationError: string | null,
+  outcomeReason: string | null = null,
 ): Promise<void> {
   await db
     .prepare(
@@ -191,7 +192,8 @@ async function updateNlIntentLog(
            parsed_args = ?,
            haiku_prompt_version = ?,
            confidence = ?,
-           validation_error = ?
+           validation_error = ?,
+           outcome_reason = COALESCE(?, outcome_reason)
        WHERE id = ?`,
     )
     .bind(
@@ -200,6 +202,7 @@ async function updateNlIntentLog(
       HAIKU_ROUTER_PROMPT_VERSION,
       routerResult.confidence,
       validationError,
+      outcomeReason,
       logId,
     )
     .run();
@@ -209,15 +212,18 @@ async function setNlIntentLogError(
   db: D1Database,
   logId: number,
   error: string,
+  outcomeReason = 'router_error',
 ): Promise<void> {
   await db
     .prepare(
       `UPDATE nl_intent_log
        SET haiku_prompt_version = ?,
-           validation_error = ?
+           validation_error = ?,
+           outcome_reason = ?,
+           completed_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
     )
-    .bind(HAIKU_ROUTER_PROMPT_VERSION, error, logId)
+    .bind(HAIKU_ROUTER_PROMPT_VERSION, error, outcomeReason, logId)
     .run();
 }
 
@@ -228,10 +234,29 @@ async function markNlIntentExecuted(
   await db
     .prepare(
       `UPDATE nl_intent_log
-       SET executed = 1
+       SET executed = 1,
+           outcome_reason = 'executed',
+           completed_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
     )
     .bind(logId)
+    .run();
+}
+
+async function markNlIntentOutcome(
+  db: D1Database,
+  logId: number,
+  outcomeReason: string,
+  completed: boolean,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE nl_intent_log
+          SET outcome_reason = ?,
+              completed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE completed_at END
+        WHERE id = ?`,
+    )
+    .bind(outcomeReason, completed ? 1 : 0, logId)
     .run();
 }
 
@@ -489,13 +514,21 @@ export async function handleAskCommand(
 
   const validation = validateNlIntent(routerResult);
   if (!validation.ok) {
-    await updateNlIntentLog(env.DB, logId, routerResult, validation.error);
+    await updateNlIntentLog(env.DB, logId, routerResult, validation.error, 'validation_error');
+    await markNlIntentOutcome(env.DB, logId, 'validation_error', true);
     return { content: withDisclaimer(ASK_FALLBACK_MESSAGE) };
   }
 
   const enriched = await ensureUniverseSymbol(env, validation.data);
   if (!enriched.ok) {
-    await updateNlIntentLog(env.DB, logId, routerResult, enriched.error);
+    await updateNlIntentLog(
+      env.DB,
+      logId,
+      routerResult,
+      enriched.error,
+      'symbol_resolution_failure',
+    );
+    await markNlIntentOutcome(env.DB, logId, 'symbol_resolution_failure', true);
     return { content: withDisclaimer(ASK_FALLBACK_MESSAGE) };
   }
 
@@ -504,10 +537,12 @@ export async function handleAskCommand(
   const parsed = enriched.data;
   const intent = parsed.intent as AllowedNlIntent;
   if (intent === 'unknown') {
+    await markNlIntentOutcome(env.DB, logId, 'unsupported_intent', true);
     return { content: withDisclaimer(ASK_FALLBACK_MESSAGE) };
   }
 
   if (parsed.confidence < 0.7) {
+    await markNlIntentOutcome(env.DB, logId, 'low_confidence', true);
     return { content: withDisclaimer(ASK_FALLBACK_MESSAGE) };
   }
 
@@ -517,6 +552,7 @@ export async function handleAskCommand(
       intent,
       args: parsed.args,
     });
+    await markNlIntentOutcome(env.DB, logId, 'pending_confirmation', false);
 
     return {
       content: withDisclaimer(buildConfirmMessage(parsed)),
@@ -554,14 +590,24 @@ export async function executePendingNlAction(
   });
   if (!validation.ok) {
     await consumePendingAction(env.DB, pendingId);
-    await setNlIntentLogError(env.DB, payload.logId, `pending_validation_error: ${validation.error}`);
+    await setNlIntentLogError(
+      env.DB,
+      payload.logId,
+      `pending_validation_error: ${validation.error}`,
+      'validation_error',
+    );
     return ASK_FALLBACK_MESSAGE;
   }
 
   const enriched = await ensureUniverseSymbol(env, validation.data);
   if (!enriched.ok) {
     await consumePendingAction(env.DB, pendingId);
-    await setNlIntentLogError(env.DB, payload.logId, `pending_validation_error: ${enriched.error}`);
+    await setNlIntentLogError(
+      env.DB,
+      payload.logId,
+      `pending_validation_error: ${enriched.error}`,
+      'symbol_resolution_failure',
+    );
     return ASK_FALLBACK_MESSAGE;
   }
 
@@ -569,6 +615,8 @@ export async function executePendingNlAction(
   await consumePendingAction(env.DB, pendingId);
   if (dispatched.executed) {
     await markNlIntentExecuted(env.DB, payload.logId);
+  } else {
+    await markNlIntentOutcome(env.DB, payload.logId, 'not_executed', true);
   }
   return dispatched.content;
 }
@@ -584,5 +632,7 @@ export async function cancelPendingNlAction(
   }
 
   await consumePendingAction(env.DB, pendingId);
+  const payload = parsePendingPayload(ownership.row.payload);
+  await markNlIntentOutcome(env.DB, payload.logId, 'cancelled', true);
   return '已取消。';
 }

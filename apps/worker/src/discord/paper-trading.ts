@@ -95,6 +95,9 @@ type PaperActionResult = {
   components?: DiscordActionRow[];
 };
 
+type PaperCommandKind = 'trade' | 'query' | 'reset';
+type PaperCommandStatus = 'pending' | 'completed' | 'validation_error' | 'error';
+
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
 
 function roundTo2(value: number): number {
@@ -114,6 +117,38 @@ function formatPercent(value: number): string {
 
 function normalizeUserId(userId?: string): string {
   return userId?.trim() || 'owner';
+}
+
+async function logPaperCommand(
+  env: Env,
+  input: {
+    commandName: string;
+    kind: PaperCommandKind;
+    status: PaperCommandStatus;
+    userId: string;
+    symbol?: string | null;
+    source?: string;
+  },
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO paper_command_log (
+       command_name,
+       kind,
+       source,
+       status,
+       user_id,
+       symbol
+     ) VALUES (?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      input.commandName,
+      input.kind,
+      input.source ?? 'slash',
+      input.status,
+      normalizeUserId(input.userId),
+      input.symbol ?? null,
+    )
+    .run();
 }
 
 function getStringOption(options: CommandOption[] | undefined, name: string): string | undefined {
@@ -792,6 +827,13 @@ export async function handleBuyCommand(
   const qty = getNumberOption(options, 'qty');
 
   if (!symbol || qty == null) {
+    await logPaperCommand(env, {
+      commandName: 'buy',
+      kind: 'trade',
+      status: 'validation_error',
+      userId,
+      symbol,
+    });
     return { content: withDisclaimer('請提供 `symbol` 與 `qty`。') };
   }
 
@@ -812,6 +854,13 @@ export async function handleBuyCommand(
       symbolName: preview.name,
       quoteDate: preview.quoteDate,
     });
+    await logPaperCommand(env, {
+      commandName: 'buy',
+      kind: 'trade',
+      status: 'pending',
+      userId,
+      symbol: preview.symbol,
+    });
 
     return {
       content: withDisclaimer(
@@ -830,6 +879,13 @@ export async function handleBuyCommand(
       components: buildConfirmComponents(pendingId),
     };
   } catch (error) {
+    await logPaperCommand(env, {
+      commandName: 'buy',
+      kind: 'trade',
+      status: 'error',
+      userId,
+      symbol,
+    });
     return {
       content: withDisclaimer(error instanceof Error ? error.message : String(error)),
     };
@@ -845,6 +901,13 @@ export async function handleSellCommand(
   const qty = getNumberOption(options, 'qty');
 
   if (!symbol || qty == null) {
+    await logPaperCommand(env, {
+      commandName: 'sell',
+      kind: 'trade',
+      status: 'validation_error',
+      userId,
+      symbol,
+    });
     return { content: withDisclaimer('請提供 `symbol` 與 `qty`。') };
   }
 
@@ -863,6 +926,13 @@ export async function handleSellCommand(
       symbolName: preview.name,
       quoteDate: preview.quoteDate,
     });
+    await logPaperCommand(env, {
+      commandName: 'sell',
+      kind: 'trade',
+      status: 'pending',
+      userId,
+      symbol: preview.symbol,
+    });
 
     return {
       content: withDisclaimer(
@@ -880,6 +950,13 @@ export async function handleSellCommand(
       components: buildConfirmComponents(pendingId),
     };
   } catch (error) {
+    await logPaperCommand(env, {
+      commandName: 'sell',
+      kind: 'trade',
+      status: 'error',
+      userId,
+      symbol,
+    });
     return {
       content: withDisclaimer(error instanceof Error ? error.message : String(error)),
     };
@@ -896,22 +973,56 @@ export async function handlePositionCommand(
   try {
     if (!symbolInput) {
       const summary = await getAccountSummary(env, userId);
+      await logPaperCommand(env, {
+        commandName: 'position',
+        kind: 'query',
+        status: 'completed',
+        userId,
+      });
       return { content: withDisclaimer(formatPositionList(summary)) };
     }
 
     const resolved = await resolveSymbol(env.DB, symbolInput);
     if (!resolved) {
+      await logPaperCommand(env, {
+        commandName: 'position',
+        kind: 'query',
+        status: 'validation_error',
+        userId,
+        symbol: symbolInput,
+      });
       return { content: withDisclaimer(`找不到「${symbolInput}」對應的股票`) };
     }
 
     const positions = await getPositions(env, userId);
     const position = positions.find((item) => item.symbol === resolved.symbol);
     if (!position) {
+      await logPaperCommand(env, {
+        commandName: 'position',
+        kind: 'query',
+        status: 'completed',
+        userId,
+        symbol: resolved.symbol,
+      });
       return { content: withDisclaimer(`${resolved.symbol} ${resolved.name} 目前沒有持倉。`) };
     }
 
+    await logPaperCommand(env, {
+      commandName: 'position',
+      kind: 'query',
+      status: 'completed',
+      userId,
+      symbol: resolved.symbol,
+    });
     return { content: withDisclaimer(formatSinglePosition(position)) };
   } catch (error) {
+    await logPaperCommand(env, {
+      commandName: 'position',
+      kind: 'query',
+      status: 'error',
+      userId,
+      symbol: symbolInput,
+    });
     return {
       content: withDisclaimer(error instanceof Error ? error.message : String(error)),
     };
@@ -925,10 +1036,22 @@ export async function handlePnlCommand(
 ): Promise<{ content: string }> {
   try {
     const period = parsePeriod(getStringOption(options, 'period'));
+    await logPaperCommand(env, {
+      commandName: 'pnl',
+      kind: 'query',
+      status: 'completed',
+      userId,
+    });
     return {
       content: withDisclaimer(await renderPnlMessage(env, userId, period)),
     };
   } catch (error) {
+    await logPaperCommand(env, {
+      commandName: 'pnl',
+      kind: 'query',
+      status: 'error',
+      userId,
+    });
     return {
       content: withDisclaimer(error instanceof Error ? error.message : String(error)),
     };
@@ -945,6 +1068,13 @@ export async function handleLiquidateCommand(
   try {
     const positions = await getPositions(env, userId);
     if (positions.length === 0) {
+      await logPaperCommand(env, {
+        commandName: 'liquidate',
+        kind: 'trade',
+        status: 'validation_error',
+        userId,
+        symbol: symbolInput,
+      });
       return { content: withDisclaimer('目前沒有可出清的模擬持倉。') };
     }
 
@@ -952,10 +1082,24 @@ export async function handleLiquidateCommand(
     if (symbolInput) {
       const resolved = await resolveSymbol(env.DB, symbolInput);
       if (!resolved) {
+        await logPaperCommand(env, {
+          commandName: 'liquidate',
+          kind: 'trade',
+          status: 'validation_error',
+          userId,
+          symbol: symbolInput,
+        });
         return { content: withDisclaimer(`找不到「${symbolInput}」對應的股票`) };
       }
       targetPositions = positions.filter((position) => position.symbol === resolved.symbol);
       if (targetPositions.length === 0) {
+        await logPaperCommand(env, {
+          commandName: 'liquidate',
+          kind: 'trade',
+          status: 'validation_error',
+          userId,
+          symbol: resolved.symbol,
+        });
         return { content: withDisclaimer(`${resolved.symbol} ${resolved.name} 目前沒有持倉。`) };
       }
     }
@@ -984,6 +1128,13 @@ export async function handleLiquidateCommand(
       orders,
       quoteDate: latestQuoteDate,
     });
+    await logPaperCommand(env, {
+      commandName: 'liquidate',
+      kind: 'trade',
+      status: 'pending',
+      userId,
+      symbol: symbolInput ? orders[0]?.symbol : null,
+    });
 
     const previewLines = [
       symbolInput ? '🔵 模擬單檔出清確認' : '🔵 模擬全倉出清確認',
@@ -999,6 +1150,13 @@ export async function handleLiquidateCommand(
       components: buildConfirmComponents(pendingId),
     };
   } catch (error) {
+    await logPaperCommand(env, {
+      commandName: 'liquidate',
+      kind: 'trade',
+      status: 'error',
+      userId,
+      symbol: symbolInput,
+    });
     return {
       content: withDisclaimer(error instanceof Error ? error.message : String(error)),
     };
@@ -1015,6 +1173,12 @@ export async function handleResetPaperCommand(
       kind: 'reset_request',
       userId,
     });
+    await logPaperCommand(env, {
+      commandName: 'reset-paper',
+      kind: 'reset',
+      status: 'pending',
+      userId,
+    });
 
     return {
       content: withDisclaimer([
@@ -1027,6 +1191,12 @@ export async function handleResetPaperCommand(
       components: buildConfirmComponents(pendingId),
     };
   } catch (error) {
+    await logPaperCommand(env, {
+      commandName: 'reset-paper',
+      kind: 'reset',
+      status: 'error',
+      userId,
+    });
     return {
       content: withDisclaimer(error instanceof Error ? error.message : String(error)),
     };
