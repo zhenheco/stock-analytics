@@ -186,11 +186,108 @@ export async function fetchMonthRevenue(
   }
 }
 
-export const fetchFinancialStatements = undefined as unknown as (
+interface FinMindLongRecord {
+  stock_id: string;
+  date: string;
+  type: string;
+  value: number;
+  origin_name?: string;
+}
+
+export function quarterKeyFromDate(date: string): string {
+  const [y, m] = date.split('-').map(Number);
+  const q = Math.ceil(m / 3);
+  return `${y}-Q${q}`;
+}
+
+function quarterStartDate(quarter: string): string {
+  const [y, q] = quarter.split('-Q').map(Number);
+  const startMonth = (q - 1) * 3 + 1;
+  return `${y}-${String(startMonth).padStart(2, '0')}-01`;
+}
+
+function groupLongByQuarter(data: FinMindLongRecord[]): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  for (const row of data) {
+    const q = quarterKeyFromDate(row.date);
+    let inner = out.get(q);
+    if (!inner) {
+      inner = new Map<string, number>();
+      out.set(q, inner);
+    }
+    inner.set(row.type, row.value);
+  }
+  return out;
+}
+
+function grossMargin(t: Map<string, number>): number | null {
+  const revenue = t.get('Revenue');
+  if (!revenue) return null;
+  const gp = t.get('GrossProfit');
+  if (gp !== undefined) return gp / revenue;
+  const cogs = t.get('CostOfGoodsSold');
+  if (cogs !== undefined) return (revenue - cogs) / revenue;
+  return null;
+}
+
+function operatingMargin(t: Map<string, number>): number | null {
+  const revenue = t.get('Revenue');
+  const oi = t.get('OperatingIncome');
+  if (!revenue || oi === undefined) return null;
+  return oi / revenue;
+}
+
+export async function fetchFinancialStatements(
   env: Env,
   symbol: string,
   startQuarter: string,
-) => Promise<FetchResult>;
+): Promise<FetchResult> {
+  const db = env.DB;
+  const jobId = await startJob(db, `fundamentals-financials:${symbol}`);
+  try {
+    const data = await finmindFetch<FinMindLongRecord>(
+      env.FINMIND_TOKEN,
+      'TaiwanStockFinancialStatements',
+      symbol,
+      quarterStartDate(startQuarter),
+      todayDate(),
+    );
+    const byQuarter = groupLongByQuarter(data);
+    const now = new Date().toISOString();
+    const stmts: D1PreparedStatement[] = [];
+    for (const [quarter, t] of byQuarter) {
+      const eps = t.get('EPS') ?? null;
+      const netIncome = t.get('IncomeAfterTaxes') ?? null;
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO fundamentals_quarterly
+               (symbol, quarter, eps, gross_margin, operating_margin, net_income, fetched_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(symbol, quarter) DO UPDATE SET
+               eps = excluded.eps,
+               gross_margin = excluded.gross_margin,
+               operating_margin = excluded.operating_margin,
+               net_income = excluded.net_income,
+               fetched_at = excluded.fetched_at`,
+          )
+          .bind(symbol, quarter, eps, grossMargin(t), operatingMargin(t), netIncome, now),
+      );
+    }
+    if (stmts.length > 0) await batchWrite(db, stmts);
+    await recomputeRoeTtm(db, symbol);
+    await finishJob(db, jobId, 'success', stmts.length);
+    return { ok: true, symbol, rowsWritten: stmts.length, error: null };
+  } catch (err) {
+    const message = (err as Error).message;
+    await finishJob(db, jobId, 'failed', 0, message);
+    return { ok: false, symbol, rowsWritten: 0, error: message };
+  }
+}
+
+async function recomputeRoeTtm(_db: D1Database, _symbol: string): Promise<void> {
+  // Implemented in Task 5.
+}
 
 export const fetchBalanceSheet = undefined as unknown as (
   env: Env,

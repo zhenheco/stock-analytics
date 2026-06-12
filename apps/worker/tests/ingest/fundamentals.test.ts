@@ -169,4 +169,105 @@ describe('ingest/fundamentals', () => {
       expect(job?.status).toBe('failed');
     });
   });
+
+  describe('fetchFinancialStatements', () => {
+    function fsRows(date: string, types: Record<string, number>) {
+      return Object.entries(types).map(([type, value]) => ({
+        stock_id: '2330',
+        date,
+        type,
+        value,
+        origin_name: type,
+      }));
+    }
+
+    it('parses long-format FS into eps/gross_margin/operating_margin/net_income', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse(
+            fsRows('2024-03-31', {
+              Revenue: 1000,
+              CostOfGoodsSold: 600,
+              GrossProfit: 400,
+              OperatingIncome: 250,
+              IncomeAfterTaxes: 200,
+              EPS: 7.7,
+            }),
+          ),
+        ),
+      );
+
+      const res = await fetchFinancialStatements(env, '2330', '2024-Q1');
+      expect(res.ok).toBe(true);
+      expect(res.rowsWritten).toBe(1);
+
+      const q = await env.DB.prepare(
+        'SELECT quarter, eps, gross_margin, operating_margin, net_income FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2024-Q1')
+        .first<{ quarter: string; eps: number; gross_margin: number; operating_margin: number; net_income: number }>();
+      expect(q?.eps).toBe(7.7);
+      expect(q?.gross_margin).toBeCloseTo(0.4, 6);
+      expect(q?.operating_margin).toBeCloseTo(0.25, 6);
+      expect(q?.net_income).toBe(200);
+    });
+
+    it('derives gross_margin from Revenue-COGS when GrossProfit row absent', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse(
+            fsRows('2024-06-30', {
+              Revenue: 2000,
+              CostOfGoodsSold: 1400,
+              OperatingIncome: 300,
+              IncomeAfterTaxes: 250,
+              EPS: 9.0,
+            }),
+          ),
+        ),
+      );
+      await fetchFinancialStatements(env, '2330', '2024-Q2');
+      const q = await env.DB.prepare(
+        'SELECT gross_margin FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2024-Q2')
+        .first<{ gross_margin: number }>();
+      expect(q?.gross_margin).toBeCloseTo(0.3, 6);
+    });
+
+    it('groups multiple quarter dates into separate rows', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([
+            ...fsRows('2024-03-31', { Revenue: 1000, GrossProfit: 400, OperatingIncome: 250, IncomeAfterTaxes: 200, EPS: 7.7 }),
+            ...fsRows('2024-06-30', { Revenue: 1100, GrossProfit: 440, OperatingIncome: 260, IncomeAfterTaxes: 210, EPS: 8.0 }),
+          ]),
+        ),
+      );
+      const res = await fetchFinancialStatements(env, '2330', '2024-Q1');
+      expect(res.rowsWritten).toBe(2);
+      const rows = await env.DB.prepare(
+        'SELECT quarter FROM fundamentals_quarterly WHERE symbol = ? ORDER BY quarter',
+      )
+        .bind('2330')
+        .all<{ quarter: string }>();
+      expect(rows.results.map((r) => r.quarter)).toEqual(['2024-Q1', '2024-Q2']);
+    });
+
+    it('on FinMind error logs failed job, returns error result, no throw', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 402, msg: 'limit', data: [] }))),
+      );
+      const res = await fetchFinancialStatements(env, '2330', '2024-Q1');
+      expect(res.ok).toBe(false);
+      const job = await env.DB.prepare(
+        "SELECT status FROM ingest_jobs WHERE source = 'fundamentals-financials:2330'",
+      ).first<{ status: string }>();
+      expect(job?.status).toBe('failed');
+    });
+  });
 });
