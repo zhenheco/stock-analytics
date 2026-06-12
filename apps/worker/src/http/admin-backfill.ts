@@ -45,11 +45,16 @@ function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
 }
 
+function daysInUtcMonth(year: number, monthIndex: number): number {
+  return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+}
+
 /** YYYY-MM-DD, exactly three years before `now` (UTC). */
 export function threeYearsAgoDate(now: Date): string {
   const y = now.getUTCFullYear() - 3;
-  const m = pad2(now.getUTCMonth() + 1);
-  const d = pad2(now.getUTCDate());
+  const monthIndex = now.getUTCMonth();
+  const m = pad2(monthIndex + 1);
+  const d = pad2(Math.min(now.getUTCDate(), daysInUtcMonth(y, monthIndex)));
   return `${y}-${m}-${d}`;
 }
 
