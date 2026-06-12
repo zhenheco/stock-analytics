@@ -111,14 +111,21 @@ function monthKey(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, '0')}`;
 }
 
+function parseMonthKey(month: string): { year: number; month: number } {
+  const [yearPart, monthPart] = month.split('-');
+  return { year: Number(yearPart), month: Number(monthPart) };
+}
+
 function priorYearMonth(month: string): string {
-  const [y, m] = month.split('-').map(Number);
-  return monthKey(y - 1, m);
+  const parsed = parseMonthKey(month);
+  return monthKey(parsed.year - 1, parsed.month);
 }
 
 function priorMonth(month: string): string {
-  const [y, m] = month.split('-').map(Number);
-  return m === 1 ? monthKey(y - 1, 12) : monthKey(y, m - 1);
+  const parsed = parseMonthKey(month);
+  return parsed.month === 1
+    ? monthKey(parsed.year - 1, 12)
+    : monthKey(parsed.year, parsed.month - 1);
 }
 
 function ratioOrNull(curr: number, base: number | null | undefined): number | null {
@@ -195,15 +202,15 @@ interface FinMindLongRecord {
 }
 
 export function quarterKeyFromDate(date: string): string {
-  const [y, m] = date.split('-').map(Number);
-  const q = Math.ceil(m / 3);
-  return `${y}-Q${q}`;
+  const [yearPart, monthPart] = date.split('-');
+  const q = Math.ceil(Number(monthPart) / 3);
+  return `${Number(yearPart)}-Q${q}`;
 }
 
 function quarterStartDate(quarter: string): string {
-  const [y, q] = quarter.split('-Q').map(Number);
-  const startMonth = (q - 1) * 3 + 1;
-  return `${y}-${String(startMonth).padStart(2, '0')}-01`;
+  const [yearPart, quarterPart] = quarter.split('-Q');
+  const startMonth = (Number(quarterPart) - 1) * 3 + 1;
+  return `${Number(yearPart)}-${String(startMonth).padStart(2, '0')}-01`;
 }
 
 function groupLongByQuarter(data: FinMindLongRecord[]): Map<string, Map<string, number>> {
@@ -292,8 +299,8 @@ interface QuarterRow {
 }
 
 function quarterSortKey(quarter: string): number {
-  const [y, q] = quarter.split('-Q').map(Number);
-  return y * 10 + q;
+  const [yearPart, quarterPart] = quarter.split('-Q');
+  return Number(yearPart) * 10 + Number(quarterPart);
 }
 
 async function recomputeRoeTtm(db: D1Database, symbol: string): Promise<void> {
