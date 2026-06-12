@@ -136,6 +136,43 @@ describe('ingest/fundamentals', () => {
       expect(row?.revenue_yoy).toBeCloseTo(0.3, 6);
     });
 
+    it('loads prior-month comparison revenues with one query instead of one query per row', async () => {
+      const now = new Date().toISOString();
+      for (const [month, revenue] of [
+        ['2023-02', 900],
+        ['2023-03', 1000],
+        ['2024-01', 1100],
+      ] as const) {
+        await env.DB.prepare(
+          'INSERT INTO fundamentals_monthly (symbol, month, revenue, fetched_at) VALUES (?,?,?,?)',
+        )
+          .bind('2330', month, revenue, now)
+          .run();
+      }
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([
+            { stock_id: '2330', date: '2024-03-10', revenue: 1200, revenue_year: 2024, revenue_month: 2 },
+            { stock_id: '2330', date: '2024-04-10', revenue: 1400, revenue_year: 2024, revenue_month: 3 },
+          ]),
+        ),
+      );
+      const originalPrepare = env.DB.prepare.bind(env.DB);
+      let comparisonSelects = 0;
+      vi.spyOn(env.DB, 'prepare').mockImplementation((query: string) => {
+        if (query.includes('SELECT') && query.includes('revenue') && query.includes('FROM fundamentals_monthly')) {
+          comparisonSelects += 1;
+        }
+        return originalPrepare(query);
+      });
+
+      const res = await fetchMonthRevenue(env, '2330', '2024-02');
+      expect(res.ok).toBe(true);
+      expect(comparisonSelects).toBe(1);
+    });
+
     it('NULL YoY when prior-year revenue is absent', async () => {
       vi.stubGlobal(
         'fetch',

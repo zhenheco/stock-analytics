@@ -169,21 +169,40 @@ export async function fetchMonthRevenue(
       batch.set(monthKey(row.revenue_year, row.revenue_month), row.revenue);
     }
 
-    async function lookupRevenue(month: string): Promise<number | null> {
+    const comparisonMonths = new Set<string>();
+    for (const row of data) {
+      const month = monthKey(row.revenue_year, row.revenue_month);
+      comparisonMonths.add(priorYearMonth(month));
+      comparisonMonths.add(priorMonth(month));
+    }
+
+    const missingComparisonMonths = [...comparisonMonths].filter((month) => !batch.has(month));
+    const storedRevenues = new Map<string, number>();
+    if (missingComparisonMonths.length > 0) {
+      const placeholders = missingComparisonMonths.map(() => '?').join(', ');
+      const rows = await db
+        .prepare(
+          `SELECT month, revenue FROM fundamentals_monthly
+           WHERE symbol = ? AND month IN (${placeholders})`,
+        )
+        .bind(symbol, ...missingComparisonMonths)
+        .all<{ month: string; revenue: number }>();
+      for (const row of rows.results) {
+        storedRevenues.set(row.month, row.revenue);
+      }
+    }
+
+    function lookupRevenue(month: string): number | null {
       if (batch.has(month)) return batch.get(month)!;
-      const r = await db
-        .prepare('SELECT revenue FROM fundamentals_monthly WHERE symbol = ? AND month = ?')
-        .bind(symbol, month)
-        .first<{ revenue: number }>();
-      return r ? r.revenue : null;
+      return storedRevenues.get(month) ?? null;
     }
 
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
     for (const row of data) {
       const month = monthKey(row.revenue_year, row.revenue_month);
-      const yoy = ratioOrNull(row.revenue, await lookupRevenue(priorYearMonth(month)));
-      const mom = ratioOrNull(row.revenue, await lookupRevenue(priorMonth(month)));
+      const yoy = ratioOrNull(row.revenue, lookupRevenue(priorYearMonth(month)));
+      const mom = ratioOrNull(row.revenue, lookupRevenue(priorMonth(month)));
       stmts.push(
         db
           .prepare(
