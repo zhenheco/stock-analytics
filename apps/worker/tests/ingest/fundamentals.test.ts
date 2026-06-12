@@ -83,4 +83,90 @@ describe('ingest/fundamentals', () => {
       expect(job?.error).toContain('FinMind API error');
     });
   });
+
+  describe('fetchMonthRevenue', () => {
+    it('parses month revenue and self-computes YoY/MoM within the batch', async () => {
+      // Two consecutive Januaries + a December: YoY uses prior-year Jan, MoM uses prior Dec.
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([
+            { stock_id: '2330', date: '2023-02-10', revenue: 1000, revenue_year: 2023, revenue_month: 1 },
+            { stock_id: '2330', date: '2024-01-10', revenue: 1500, revenue_year: 2023, revenue_month: 12 },
+            { stock_id: '2330', date: '2024-02-10', revenue: 1200, revenue_year: 2024, revenue_month: 1 },
+          ]),
+        ),
+      );
+
+      const res = await fetchMonthRevenue(env, '2330', '2023-01');
+      expect(res.ok).toBe(true);
+      expect(res.rowsWritten).toBe(3);
+
+      const jan2024 = await env.DB.prepare(
+        'SELECT month, revenue, revenue_yoy, revenue_mom FROM fundamentals_monthly WHERE symbol = ? AND month = ?',
+      )
+        .bind('2330', '2024-01')
+        .first<{ month: string; revenue: number; revenue_yoy: number; revenue_mom: number }>();
+      expect(jan2024?.revenue).toBe(1200);
+      // YoY = (1200 - 1000) / 1000 = 0.2 ; MoM = (1200 - 1500) / 1500 = -0.2
+      expect(jan2024?.revenue_yoy).toBeCloseTo(0.2, 6);
+      expect(jan2024?.revenue_mom).toBeCloseTo(-0.2, 6);
+    });
+
+    it('uses prior-year revenue already in DB when not in the current batch', async () => {
+      await env.DB.prepare(
+        'INSERT INTO fundamentals_monthly (symbol, month, revenue, fetched_at) VALUES (?,?,?,?)',
+      )
+        .bind('2330', '2023-01', 1000, new Date().toISOString())
+        .run();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([
+            { stock_id: '2330', date: '2024-02-10', revenue: 1300, revenue_year: 2024, revenue_month: 1 },
+          ]),
+        ),
+      );
+      await fetchMonthRevenue(env, '2330', '2024-01');
+      const row = await env.DB.prepare(
+        'SELECT revenue_yoy FROM fundamentals_monthly WHERE symbol = ? AND month = ?',
+      )
+        .bind('2330', '2024-01')
+        .first<{ revenue_yoy: number }>();
+      expect(row?.revenue_yoy).toBeCloseTo(0.3, 6);
+    });
+
+    it('NULL YoY when prior-year revenue is absent', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([
+            { stock_id: '2330', date: '2024-02-10', revenue: 1300, revenue_year: 2024, revenue_month: 1 },
+          ]),
+        ),
+      );
+      await fetchMonthRevenue(env, '2330', '2024-01');
+      const row = await env.DB.prepare(
+        'SELECT revenue_yoy FROM fundamentals_monthly WHERE symbol = ? AND month = ?',
+      )
+        .bind('2330', '2024-01')
+        .first<{ revenue_yoy: number | null }>();
+      expect(row?.revenue_yoy).toBeNull();
+    });
+
+    it('on FinMind error logs failed job, returns error result, no throw', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          new Response(JSON.stringify({ status: 402, msg: 'limit', data: [] })),
+        ),
+      );
+      const res = await fetchMonthRevenue(env, '2330', '2024-01');
+      expect(res.ok).toBe(false);
+      const job = await env.DB.prepare(
+        "SELECT status FROM ingest_jobs WHERE source = 'fundamentals-revenue:2330'",
+      ).first<{ status: string }>();
+      expect(job?.status).toBe('failed');
+    });
+  });
 });
