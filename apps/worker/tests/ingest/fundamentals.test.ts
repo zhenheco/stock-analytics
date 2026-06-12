@@ -501,6 +501,43 @@ describe('ingest/fundamentals', () => {
     });
   });
 
+  describe('roe_ttm recompute failure', () => {
+    it.each([
+      [
+        'fetchFinancialStatements',
+        () => fetchFinancialStatements(env, '2330', '2024-Q1'),
+        [
+          { stock_id: '2330', date: '2024-03-31', type: 'IncomeAfterTaxes', value: 130, origin_name: 'x' },
+        ],
+      ],
+      [
+        'fetchBalanceSheet',
+        () => fetchBalanceSheet(env, '2330', '2024-Q1'),
+        [
+          { stock_id: '2330', date: '2024-03-31', type: 'Equity', value: 5000, origin_name: 'x' },
+        ],
+      ],
+    ])('%s returns ok:false with ROE recompute context when recompute fails', async (_name, run, rows) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(finmindResponse(rows)));
+      const originalPrepare = env.DB.prepare.bind(env.DB);
+      vi.spyOn(env.DB, 'prepare').mockImplementation((query: string) => {
+        if (query.includes('SELECT quarter, net_income, equity FROM fundamentals_quarterly')) {
+          throw new Error('recompute unavailable');
+        }
+        return originalPrepare(query);
+      });
+
+      const res = await run();
+      expect(res).toMatchObject({
+        ok: false,
+        symbol: '2330',
+        rowsWritten: 0,
+        error: expect.stringContaining('ROE TTM recompute failed'),
+      });
+      expect(res.error).toContain('recompute unavailable');
+    });
+  });
+
   describe('job startup failure', () => {
     it.each([
       ['fetchValuation', () => fetchValuation(env, '2330', '2024-01-01')],

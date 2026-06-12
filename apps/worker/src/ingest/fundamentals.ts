@@ -317,7 +317,7 @@ export async function fetchFinancialStatements(
       );
     }
     if (stmts.length > 0) await batchWrite(db, stmts);
-    await recomputeRoeTtm(db, symbol);
+    await recomputeRoeTtmWithContext(db, symbol);
     await finishJob(db, jobId, 'success', stmts.length);
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
@@ -372,6 +372,14 @@ async function recomputeRoeTtm(db: D1Database, symbol: string): Promise<void> {
   await batchWrite(db, updates);
 }
 
+async function recomputeRoeTtmWithContext(db: D1Database, symbol: string): Promise<void> {
+  try {
+    await recomputeRoeTtm(db, symbol);
+  } catch (err) {
+    throw new Error(`ROE TTM recompute failed: ${(err as Error).message}`);
+  }
+}
+
 export async function fetchBalanceSheet(
   env: Env,
   symbol: string,
@@ -407,7 +415,7 @@ export async function fetchBalanceSheet(
       );
     }
     if (stmts.length > 0) await batchWrite(db, stmts);
-    await recomputeRoeTtm(db, symbol);
+    await recomputeRoeTtmWithContext(db, symbol);
     await finishJob(db, jobId, 'success', stmts.length);
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
