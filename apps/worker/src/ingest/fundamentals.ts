@@ -66,8 +66,9 @@ export async function fetchValuation(
   startDate: string,
 ): Promise<FetchResult> {
   const db = env.DB;
-  const jobId = await startJob(db, `fundamentals-valuation:${symbol}`);
+  let jobId: number | null = null;
   try {
+    jobId = await startJob(db, `fundamentals-valuation:${symbol}`);
     const data = await finmindFetch<FinMindPerRecord>(
       env.FINMIND_TOKEN,
       'TaiwanStockPER',
@@ -94,7 +95,7 @@ export async function fetchValuation(
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
     const message = (err as Error).message;
-    await finishJob(db, jobId, 'failed', 0, message);
+    if (jobId !== null) await finishJob(db, jobId, 'failed', 0, message);
     return { ok: false, symbol, rowsWritten: 0, error: message };
   }
 }
@@ -139,8 +140,9 @@ export async function fetchMonthRevenue(
   startMonth: string,
 ): Promise<FetchResult> {
   const db = env.DB;
-  const jobId = await startJob(db, `fundamentals-revenue:${symbol}`);
+  let jobId: number | null = null;
   try {
+    jobId = await startJob(db, `fundamentals-revenue:${symbol}`);
     const data = await finmindFetch<FinMindRevenueRecord>(
       env.FINMIND_TOKEN,
       'TaiwanStockMonthRevenue',
@@ -188,7 +190,7 @@ export async function fetchMonthRevenue(
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
     const message = (err as Error).message;
-    await finishJob(db, jobId, 'failed', 0, message);
+    if (jobId !== null) await finishJob(db, jobId, 'failed', 0, message);
     return { ok: false, symbol, rowsWritten: 0, error: message };
   }
 }
@@ -250,8 +252,9 @@ export async function fetchFinancialStatements(
   startQuarter: string,
 ): Promise<FetchResult> {
   const db = env.DB;
-  const jobId = await startJob(db, `fundamentals-financials:${symbol}`);
+  let jobId: number | null = null;
   try {
+    jobId = await startJob(db, `fundamentals-financials:${symbol}`);
     const data = await finmindFetch<FinMindLongRecord>(
       env.FINMIND_TOKEN,
       'TaiwanStockFinancialStatements',
@@ -287,7 +290,7 @@ export async function fetchFinancialStatements(
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
     const message = (err as Error).message;
-    await finishJob(db, jobId, 'failed', 0, message);
+    if (jobId !== null) await finishJob(db, jobId, 'failed', 0, message);
     return { ok: false, symbol, rowsWritten: 0, error: message };
   }
 }
@@ -337,8 +340,9 @@ export async function fetchBalanceSheet(
   startQuarter: string,
 ): Promise<FetchResult> {
   const db = env.DB;
-  const jobId = await startJob(db, `fundamentals-balancesheet:${symbol}`);
+  let jobId: number | null = null;
   try {
+    jobId = await startJob(db, `fundamentals-balancesheet:${symbol}`);
     const data = await finmindFetch<FinMindLongRecord>(
       env.FINMIND_TOKEN,
       'TaiwanStockBalanceSheet',
@@ -370,7 +374,7 @@ export async function fetchBalanceSheet(
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
     const message = (err as Error).message;
-    await finishJob(db, jobId, 'failed', 0, message);
+    if (jobId !== null) await finishJob(db, jobId, 'failed', 0, message);
     return { ok: false, symbol, rowsWritten: 0, error: message };
   }
 }

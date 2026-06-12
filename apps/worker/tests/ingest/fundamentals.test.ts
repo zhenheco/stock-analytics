@@ -429,4 +429,24 @@ describe('ingest/fundamentals', () => {
       expect(q?.roe_ttm).toBeNull();
     });
   });
+
+  describe('job startup failure', () => {
+    it.each([
+      ['fetchValuation', () => fetchValuation(env, '2330', '2024-01-01')],
+      ['fetchMonthRevenue', () => fetchMonthRevenue(env, '2330', '2024-01')],
+      ['fetchFinancialStatements', () => fetchFinancialStatements(env, '2330', '2024-Q1')],
+      ['fetchBalanceSheet', () => fetchBalanceSheet(env, '2330', '2024-Q1')],
+    ])('%s returns an error result instead of throwing when startJob fails', async (_name, run) => {
+      vi.spyOn(env.DB, 'prepare').mockImplementation(() => {
+        throw new Error('job db unavailable');
+      });
+
+      await expect(run()).resolves.toMatchObject({
+        ok: false,
+        symbol: '2330',
+        rowsWritten: 0,
+        error: 'job db unavailable',
+      });
+    });
+  });
 });
