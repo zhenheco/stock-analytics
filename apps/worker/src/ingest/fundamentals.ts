@@ -289,8 +289,46 @@ async function recomputeRoeTtm(_db: D1Database, _symbol: string): Promise<void> 
   // Implemented in Task 5.
 }
 
-export const fetchBalanceSheet = undefined as unknown as (
+export async function fetchBalanceSheet(
   env: Env,
   symbol: string,
   startQuarter: string,
-) => Promise<FetchResult>;
+): Promise<FetchResult> {
+  const db = env.DB;
+  const jobId = await startJob(db, `fundamentals-balancesheet:${symbol}`);
+  try {
+    const data = await finmindFetch<FinMindLongRecord>(
+      env.FINMIND_TOKEN,
+      'TaiwanStockBalanceSheet',
+      symbol,
+      quarterStartDate(startQuarter),
+      todayDate(),
+    );
+    const byQuarter = groupLongByQuarter(data);
+    const now = new Date().toISOString();
+    const stmts: D1PreparedStatement[] = [];
+    for (const [quarter, t] of byQuarter) {
+      const equity = t.get('Equity');
+      if (equity === undefined) continue;
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO fundamentals_quarterly (symbol, quarter, equity, fetched_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(symbol, quarter) DO UPDATE SET
+               equity = excluded.equity,
+               fetched_at = excluded.fetched_at`,
+          )
+          .bind(symbol, quarter, equity, now),
+      );
+    }
+    if (stmts.length > 0) await batchWrite(db, stmts);
+    await recomputeRoeTtm(db, symbol);
+    await finishJob(db, jobId, 'success', stmts.length);
+    return { ok: true, symbol, rowsWritten: stmts.length, error: null };
+  } catch (err) {
+    const message = (err as Error).message;
+    await finishJob(db, jobId, 'failed', 0, message);
+    return { ok: false, symbol, rowsWritten: 0, error: message };
+  }
+}

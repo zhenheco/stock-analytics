@@ -270,4 +270,62 @@ describe('ingest/fundamentals', () => {
       expect(job?.status).toBe('failed');
     });
   });
+
+  describe('fetchBalanceSheet', () => {
+    function bsRows(date: string, types: Record<string, number>) {
+      return Object.entries(types).map(([type, value]) => ({ stock_id: '2330', date, type, value, origin_name: type }));
+    }
+
+    it('writes equity onto fundamentals_quarterly without clobbering FS columns', async () => {
+      await env.DB.prepare(
+        'INSERT INTO fundamentals_quarterly (symbol, quarter, eps, net_income, fetched_at) VALUES (?,?,?,?,?)',
+      )
+        .bind('2330', '2024-Q1', 7.7, 200, new Date().toISOString())
+        .run();
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(finmindResponse(bsRows('2024-03-31', { Equity: 5000 }))),
+      );
+
+      const res = await fetchBalanceSheet(env, '2330', '2024-Q1');
+      expect(res.ok).toBe(true);
+
+      const q = await env.DB.prepare(
+        'SELECT eps, net_income, equity FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2024-Q1')
+        .first<{ eps: number; net_income: number; equity: number }>();
+      expect(q?.equity).toBe(5000);
+      expect(q?.eps).toBe(7.7);
+      expect(q?.net_income).toBe(200);
+    });
+
+    it('inserts a new quarter row when none exists', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(finmindResponse(bsRows('2024-06-30', { Equity: 5200 }))),
+      );
+      await fetchBalanceSheet(env, '2330', '2024-Q2');
+      const q = await env.DB.prepare(
+        'SELECT equity FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2024-Q2')
+        .first<{ equity: number }>();
+      expect(q?.equity).toBe(5200);
+    });
+
+    it('on FinMind error logs failed job, returns error result, no throw', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 402, msg: 'limit', data: [] }))),
+      );
+      const res = await fetchBalanceSheet(env, '2330', '2024-Q1');
+      expect(res.ok).toBe(false);
+      const job = await env.DB.prepare(
+        "SELECT status FROM ingest_jobs WHERE source = 'fundamentals-balancesheet:2330'",
+      ).first<{ status: string }>();
+      expect(job?.status).toBe('failed');
+    });
+  });
 });
