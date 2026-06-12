@@ -241,4 +241,71 @@ describe('screenCandidates', () => {
       expect(r.note).toContain('毛利率');
     });
   });
+
+  describe('PER 3-year percentile valuation', () => {
+    async function seedPerSeries(symbol: string, pers: number[], today: string): Promise<void> {
+      const base = new Date(today);
+      base.setFullYear(base.getFullYear() - 1);
+      const stmts = pers.map((per, i) => {
+        const d = new Date(base.getTime() + i * 24 * 3600_000).toISOString().slice(0, 10);
+        return env.DB.prepare(
+          `INSERT OR IGNORE INTO valuation_daily (symbol, date, per, dividend_yield, fetched_at)
+           VALUES (?, ?, ?, NULL, ?)`,
+        ).bind(symbol, d, per, new Date().toISOString());
+      });
+      await env.DB.batch(stmts);
+    }
+
+    it('passes valuation A when current PER sits below perPercentileMax of own 3-year history', async () => {
+      await seedUniverse('2454', '半導體');
+      await seedQuarter('2454', '2024-Q1', 0.45, 0.2);
+      await seedQuarter('2454', '2023-Q4', 0.43, 0.2);
+      await seedQuarter('2454', '2023-Q3', 0.41, 0.2);
+      await seedMonth('2454', '2024-01', 0.1);
+      await seedMonth('2454', '2024-02', 0.2);
+      await seedMonth('2454', '2024-03', 0.3);
+      const pers = Array.from({ length: 300 }, (_, i) => 10 + i);
+      await seedPerSeries('2454', pers, TODAY);
+      await seedValuation('2454', TODAY, 50, 0.0);
+
+      const [r] = await screenCandidates(env, ['2454'], POLICY);
+      expect(r).toMatchObject({ symbol: '2454', pass: true, nodata: false });
+    });
+
+    it('valuation is nodata when fewer than 252 PER rows and no usable yield', async () => {
+      await seedUniverse('3008', '光電');
+      await seedQuarter('3008', '2024-Q1', 0.45, 0.2);
+      await seedQuarter('3008', '2023-Q4', 0.43, 0.2);
+      await seedQuarter('3008', '2023-Q3', 0.41, 0.2);
+      await seedMonth('3008', '2024-01', 0.1);
+      await seedMonth('3008', '2024-02', 0.2);
+      await seedMonth('3008', '2024-03', 0.3);
+      const pers = Array.from({ length: 10 }, (_, i) => 10 + i);
+      await seedPerSeries('3008', pers, TODAY);
+      await seedValuation('3008', TODAY, 50, null);
+
+      const [r] = await screenCandidates(env, ['3008'], POLICY);
+      expect(r).toMatchObject({ pass: false, nodata: true });
+      expect(r.note).toContain('估值資料不足');
+    });
+
+    it('fails valuation (not nodata) when PER expensive and yield below mean', async () => {
+      await seedUniverse('6505', '塑膠');
+      await seedQuarter('6505', '2024-Q1', 0.45, 0.2);
+      await seedQuarter('6505', '2023-Q4', 0.43, 0.2);
+      await seedQuarter('6505', '2023-Q3', 0.41, 0.2);
+      await seedMonth('6505', '2024-01', 0.1);
+      await seedMonth('6505', '2024-02', 0.2);
+      await seedMonth('6505', '2024-03', 0.3);
+      const pers = Array.from({ length: 300 }, (_, i) => 10 + i);
+      await seedPerSeries('6505', pers, TODAY);
+      await seedValuation('6505', TODAY, 305, 1.0);
+      await seedValuation('6505', monthsAgo(30), 100, 3.0);
+      await seedValuation('6505', monthsAgo(24), 100, 3.0);
+
+      const [r] = await screenCandidates(env, ['6505'], POLICY);
+      expect(r).toMatchObject({ pass: false, nodata: false });
+      expect(r.note).toContain('估值未過');
+    });
+  });
 });
