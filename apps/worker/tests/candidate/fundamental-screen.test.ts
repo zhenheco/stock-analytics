@@ -188,4 +188,57 @@ describe('screenCandidates', () => {
       expect(r.note).toContain('YoY');
     });
   });
+
+  describe('fail-closed and financial exemption', () => {
+    it('fail-closed with data-insufficient note when ROE missing', async () => {
+      await seedUniverse('9999', '其他');
+      const [r] = await screenCandidates(env, ['9999'], POLICY);
+      expect(r).toMatchObject({ symbol: '9999', pass: false, nodata: true });
+      expect(r.note).toContain('資料不足');
+    });
+
+    it('fail-closed when revenue YoY has fewer than 3 months', async () => {
+      await seedUniverse('8888', '生技');
+      await seedQuarter('8888', '2024-Q1', 0.4, 0.2);
+      await seedQuarter('8888', '2023-Q4', 0.38, 0.2);
+      await seedQuarter('8888', '2023-Q3', 0.36, 0.2);
+      await seedMonth('8888', '2024-03', 0.5);
+      await seedValuation('8888', TODAY, 10, 6.0);
+      await seedValuation('8888', monthsAgo(12), 10, 2.0);
+
+      const [r] = await screenCandidates(env, ['8888'], POLICY);
+      expect(r).toMatchObject({ pass: false, nodata: true });
+      expect(r.note).toContain('資料不足');
+      expect(r.note).toContain('月營收');
+    });
+
+    it('financial-sector symbol skips the gross-margin condition and can pass', async () => {
+      await seedUniverse('2881', '金融保險');
+      await seedQuarter('2881', '2024-Q1', null, 0.2);
+      await seedQuarter('2881', '2023-Q4', null, 0.2);
+      await seedMonth('2881', '2024-01', 0.1);
+      await seedMonth('2881', '2024-02', 0.2);
+      await seedMonth('2881', '2024-03', 0.3);
+      await seedValuation('2881', TODAY, 10, 6.0);
+      await seedValuation('2881', monthsAgo(12), 10, 2.0);
+
+      const [r] = await screenCandidates(env, ['2881'], POLICY);
+      expect(r).toMatchObject({ symbol: '2881', pass: true, nodata: false });
+    });
+
+    it('non-financial with NULL gross margin is fail-closed (not exempt)', async () => {
+      await seedUniverse('2330', '半導體');
+      await seedQuarter('2330', '2024-Q1', null, 0.2);
+      await seedQuarter('2330', '2023-Q4', null, 0.2);
+      await seedMonth('2330', '2024-01', 0.1);
+      await seedMonth('2330', '2024-02', 0.2);
+      await seedMonth('2330', '2024-03', 0.3);
+      await seedValuation('2330', TODAY, 10, 6.0);
+      await seedValuation('2330', monthsAgo(12), 10, 2.0);
+
+      const [r] = await screenCandidates(env, ['2330'], POLICY);
+      expect(r).toMatchObject({ pass: false, nodata: true });
+      expect(r.note).toContain('毛利率');
+    });
+  });
 });
