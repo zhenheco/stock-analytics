@@ -1,4 +1,10 @@
 import type { Env } from '../env';
+import {
+  fetchBalanceSheet,
+  fetchFinancialStatements,
+  fetchMonthRevenue,
+  fetchValuation,
+} from '../ingest/fundamentals';
 
 export interface ScreenResult {
   symbol: string;
@@ -23,8 +29,42 @@ const FINANCIAL_INDUSTRY_LIKE = '%金融%';
 // ~252 trading days = 1 year. Fewer rows -> PER condition is nodata.
 const MIN_PER_SAMPLE = 252;
 
+// Hard cap on on-demand fetcher calls per screenCandidates run (Decision D6).
+const FETCH_CALL_CAP = 60;
+
 function todayTpe(): string {
   return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+}
+
+function priorCalendarMonth(today: string): string {
+  const [yearPart, monthPart] = today.split('-');
+  const year = Number(yearPart);
+  const month = Number(monthPart);
+  return month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
+}
+
+function monthsBackMonthKey(today: string, monthsBack: number): string {
+  const d = new Date(today);
+  d.setMonth(d.getMonth() - monthsBack);
+  return d.toISOString().slice(0, 7);
+}
+
+function threeYearsBack(today: string): string {
+  const d = new Date(today);
+  d.setFullYear(d.getFullYear() - 3);
+  return d.toISOString().slice(0, 10);
+}
+
+// Latest expected quarter whose results window has passed (Decision D6).
+function latestExpectedQuarter(today: string): string {
+  const [yearPart, monthPart, dayPart] = today.split('-');
+  const year = Number(yearPart);
+  const monthDay = Number(monthPart) * 100 + Number(dayPart);
+  if (monthDay >= 1114) return `${year}-Q3`;
+  if (monthDay >= 814) return `${year}-Q2`;
+  if (monthDay >= 515) return `${year}-Q1`;
+  if (monthDay >= 331) return `${year - 1}-Q4`;
+  return `${year - 1}-Q3`;
 }
 
 export async function loadScreenPolicy(db: D1Database): Promise<ScreenPolicy> {
@@ -83,6 +123,76 @@ async function loadFinancialSymbols(
     .bind(...symbols, FINANCIAL_INDUSTRY_LIKE)
     .all<{ symbol: string }>();
   return new Set(rows.results.map((r) => r.symbol));
+}
+
+interface FetchPlan {
+  needValuation: boolean;
+  needRevenue: boolean;
+  needQuarter: boolean;
+}
+
+async function planFetches(db: D1Database, symbol: string): Promise<FetchPlan> {
+  const today = todayTpe();
+  const val = await db
+    .prepare(`SELECT 1 AS present FROM valuation_daily WHERE symbol = ? AND date = ? LIMIT 1`)
+    .bind(symbol, today)
+    .first<{ present: number }>();
+
+  const expMonth = priorCalendarMonth(today);
+  const mon = await db
+    .prepare(`SELECT 1 AS present FROM fundamentals_monthly WHERE symbol = ? AND month = ? LIMIT 1`)
+    .bind(symbol, expMonth)
+    .first<{ present: number }>();
+
+  const expQuarter = latestExpectedQuarter(today);
+  const qtr = await db
+    .prepare(
+      `SELECT 1 AS present FROM fundamentals_quarterly
+        WHERE symbol = ?
+          AND quarter = ?
+          AND roe_ttm IS NOT NULL
+          AND gross_margin IS NOT NULL
+        LIMIT 1`,
+    )
+    .bind(symbol, expQuarter)
+    .first<{ present: number }>();
+
+  return {
+    needValuation: !val,
+    needRevenue: !mon,
+    needQuarter: !qtr,
+  };
+}
+
+async function runOnDemandFetches(env: Env, symbols: string[]): Promise<void> {
+  const today = todayTpe();
+  const plans = new Map<string, FetchPlan>();
+  for (const symbol of symbols) {
+    plans.set(symbol, await planFetches(env.DB, symbol));
+  }
+
+  let fetchCalls = 0;
+  for (const symbol of symbols) {
+    if (!plans.get(symbol)?.needValuation || fetchCalls >= FETCH_CALL_CAP) continue;
+    await fetchValuation(env, symbol, threeYearsBack(today));
+    fetchCalls += 1;
+  }
+
+  const startMonth = monthsBackMonthKey(today, 24);
+  for (const symbol of symbols) {
+    if (!plans.get(symbol)?.needRevenue || fetchCalls >= FETCH_CALL_CAP) continue;
+    await fetchMonthRevenue(env, symbol, startMonth);
+    fetchCalls += 1;
+  }
+
+  const startQuarter = latestExpectedQuarter(today);
+  for (const symbol of symbols) {
+    if (!plans.get(symbol)?.needQuarter || fetchCalls + 2 > FETCH_CALL_CAP) continue;
+    await fetchFinancialStatements(env, symbol, startQuarter);
+    fetchCalls += 1;
+    await fetchBalanceSheet(env, symbol, startQuarter);
+    fetchCalls += 1;
+  }
 }
 
 interface ScreenContext {
@@ -290,6 +400,7 @@ export async function screenCandidates(
 ): Promise<ScreenResult[]> {
   const db = env.DB;
   const financial = await loadFinancialSymbols(db, symbols);
+  await runOnDemandFetches(env, symbols);
   const results: ScreenResult[] = [];
   for (const symbol of symbols) {
     const ctx = await loadContext(db, symbol, financial.has(symbol));

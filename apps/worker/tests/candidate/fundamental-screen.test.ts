@@ -15,6 +15,24 @@ function monthsAgo(months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+function priorCalendarMonth(today: string): string {
+  const [yearPart, monthPart] = today.split('-');
+  const year = Number(yearPart);
+  const month = Number(monthPart);
+  return month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
+}
+
+function latestExpectedQuarter(today: string): string {
+  const [yearPart, monthPart, dayPart] = today.split('-');
+  const year = Number(yearPart);
+  const monthDay = Number(monthPart) * 100 + Number(dayPart);
+  if (monthDay >= 1114) return `${year}-Q3`;
+  if (monthDay >= 814) return `${year}-Q2`;
+  if (monthDay >= 515) return `${year}-Q1`;
+  if (monthDay >= 331) return `${year - 1}-Q4`;
+  return `${year - 1}-Q3`;
+}
+
 async function seedUniverse(symbol: string, industry: string | null): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO universe (symbol, name, market, industry, is_active)
@@ -306,6 +324,71 @@ describe('screenCandidates', () => {
       const [r] = await screenCandidates(env, ['6505'], POLICY);
       expect(r).toMatchObject({ pass: false, nodata: false });
       expect(r.note).toContain('估值未過');
+    });
+  });
+
+  describe('on-demand fetch with 60-call cap', () => {
+    it('fetches valuation on demand when today row is missing, then screens', async () => {
+      await seedUniverse('2412', '電信');
+      await seedQuarter('2412', '2024-Q1', 0.45, 0.2);
+      await seedQuarter('2412', '2023-Q4', 0.43, 0.2);
+      await seedQuarter('2412', '2023-Q3', 0.41, 0.2);
+      await seedQuarter('2412', latestExpectedQuarter(TODAY), 0.47, 0.2);
+      await seedMonth('2412', '2024-01', 0.1);
+      await seedMonth('2412', '2024-02', 0.2);
+      await seedMonth('2412', '2024-03', 0.3);
+      await seedMonth('2412', priorCalendarMonth(TODAY), 0.3);
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              status: 200,
+              msg: 'success',
+              data: [
+                { stock_id: '2412', date: monthsAgo(24), PER: 30, PBR: 2, dividend_yield: 1.0 },
+                { stock_id: '2412', date: TODAY, PER: 20, PBR: 1.5, dividend_yield: 5.0 },
+              ],
+            }),
+          ),
+        ),
+      );
+
+      const [r] = await screenCandidates(env, ['2412'], POLICY);
+      expect(r).toMatchObject({ symbol: '2412', pass: true, nodata: false });
+
+      const row = await env.DB.prepare(
+        `SELECT dividend_yield FROM valuation_daily WHERE symbol = '2412' AND date = ?`,
+      )
+        .bind(TODAY)
+        .first<{ dividend_yield: number }>();
+      expect(row?.dividend_yield).toBe(5.0);
+    });
+
+    it('symbols beyond the 60-fetch cap are screened without fetching (fail-closed)', async () => {
+      const symbols = Array.from({ length: 61 }, (_, i) => `T${String(i).padStart(3, '0')}`);
+      const stmts = symbols.map((s) =>
+        env.DB.prepare(
+          `INSERT INTO universe (symbol, name, market, is_active) VALUES (?, ?, 'TWSE', 1)`,
+        ).bind(s, s),
+      );
+      await env.DB.batch(stmts);
+
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ status: 200, msg: 'success', data: [] })),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const res = await screenCandidates(env, symbols, POLICY);
+
+      const last = res[res.length - 1]!;
+      expect(last.nodata).toBe(true);
+      const valuationFetches = fetchMock.mock.calls.filter(([url]) =>
+        String(url).includes('TaiwanStockPER'),
+      ).length;
+      expect(valuationFetches).toBeLessThanOrEqual(60);
+      expect(valuationFetches).toBe(60);
     });
   });
 });
