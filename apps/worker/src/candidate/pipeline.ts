@@ -8,6 +8,11 @@ import {
   computeLiquidityScores,
   computeTechScores,
 } from './tech-liquidity-scorer';
+import {
+  loadScreenPolicy,
+  screenCandidates,
+  type ScreenResult,
+} from './fundamental-screen';
 
 export interface CandidatePipelineResult {
   candidatesScored: number;
@@ -36,7 +41,39 @@ export async function runCandidatePipeline(
   ]);
 
   const scored = combineScores(rule, stat, llm, tech, liquidity);
-  const topCandidates = scored.slice(0, 50);
+  const screenPolicy = await loadScreenPolicy(db);
+  let topCandidates: typeof scored;
+  const screenBySymbol = new Map<string, ScreenResult>();
+  let screenPass = 0;
+  let screenFail = 0;
+  let screenNodata = 0;
+
+  if (screenPolicy.enabled) {
+    const top150 = scored.slice(0, 150);
+    const screenResults = await screenCandidates(
+      env,
+      top150.map((candidate) => candidate.symbol),
+      screenPolicy,
+    );
+    for (const result of screenResults) {
+      screenBySymbol.set(result.symbol, result);
+      if (result.nodata) {
+        screenNodata += 1;
+      } else if (result.pass) {
+        screenPass += 1;
+      } else {
+        screenFail += 1;
+      }
+    }
+    const passedSymbols = new Set(
+      screenResults.filter((result) => result.pass).map((result) => result.symbol),
+    );
+    topCandidates = top150
+      .filter((candidate) => passedSymbols.has(candidate.symbol))
+      .slice(0, 50);
+  } else {
+    topCandidates = scored.slice(0, 50);
+  }
 
   if (topCandidates.length > 0) {
     await db.batch(
@@ -55,9 +92,11 @@ export async function runCandidatePipeline(
              top_factors,
              confidence,
              theme_tag,
+             fundamental_pass,
+             fundamental_note,
              is_new_today,
              status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending')
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending')
            ON CONFLICT(symbol, run_date) DO UPDATE SET
              total_score = excluded.total_score,
              rule_score = excluded.rule_score,
@@ -69,6 +108,8 @@ export async function runCandidatePipeline(
              top_factors = excluded.top_factors,
              confidence = excluded.confidence,
              theme_tag = excluded.theme_tag,
+             fundamental_pass = excluded.fundamental_pass,
+             fundamental_note = excluded.fundamental_note,
              is_new_today = excluded.is_new_today,
              status = excluded.status,
              decided_at = NULL`,
@@ -86,8 +127,28 @@ export async function runCandidatePipeline(
           JSON.stringify(candidate.topFactors),
           Math.min(candidate.totalScore / 10, 1),
           candidate.themeTag,
+          screenPolicy.enabled && screenBySymbol.get(candidate.symbol)?.pass ? 1 : 0,
+          screenPolicy.enabled ? (screenBySymbol.get(candidate.symbol)?.note ?? null) : null,
         )),
     );
+  }
+
+  if (screenPolicy.enabled) {
+    await db
+      .prepare(
+        `INSERT INTO metrics_daily (
+           date,
+           screen_pass_count,
+           screen_fail_count,
+           screen_nodata_count
+         ) VALUES (?, ?, ?, ?)
+         ON CONFLICT(date) DO UPDATE SET
+           screen_pass_count = screen_pass_count + excluded.screen_pass_count,
+           screen_fail_count = screen_fail_count + excluded.screen_fail_count,
+           screen_nodata_count = screen_nodata_count + excluded.screen_nodata_count`,
+      )
+      .bind(runDate, screenPass, screenFail, screenNodata)
+      .run();
   }
 
   const watchlist = await db

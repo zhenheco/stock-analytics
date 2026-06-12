@@ -10,6 +10,9 @@ describe('runCandidatePipeline', () => {
       DELETE FROM candidates; DELETE FROM event_clusters;
       DELETE FROM sensitive_factor_mapping; DELETE FROM stock_profile;
       DELETE FROM stock_aliases; DELETE FROM universe; DELETE FROM watchlist;
+      DELETE FROM replacement_policy; DELETE FROM fundamentals_quarterly;
+      DELETE FROM fundamentals_monthly; DELETE FROM valuation_daily;
+      DELETE FROM metrics_daily; DELETE FROM ingest_jobs;
     `);
     await env.DB.batch([
       env.DB.prepare(
@@ -26,6 +29,9 @@ describe('runCandidatePipeline', () => {
       ),
       env.DB.prepare(
         `INSERT INTO event_clusters (id, cluster_key, title, summary, importance, mention_count, source_diversity, first_seen_at, last_seen_at, affected_factors, summarized_at) VALUES ('c1','k','AI capex 擴張','AI伺服器擴張台積電受惠',7,3,2,datetime('now','-6 hours'),datetime('now','-2 hours'),'["ai_server_capex"]',datetime('now'))`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO replacement_policy (key, value) VALUES ('screen_enabled', '0')`,
       ),
     ]);
   });
@@ -63,5 +69,72 @@ describe('runCandidatePipeline', () => {
     ).first<{ n: number }>();
 
     expect(row?.n).toBe(1);
+  });
+
+  it('runs the fundamental screen: passed candidates get fundamental_pass=1 + note', async () => {
+    await env.DB.prepare(`DELETE FROM replacement_policy WHERE key = 'screen_enabled'`).run();
+    const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin, roe_ttm, fetched_at) VALUES ('2330','2024-Q1',0.45,0.25,?)`,
+      ).bind(new Date().toISOString()),
+      env.DB.prepare(
+        `INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin, roe_ttm, fetched_at) VALUES ('2330','2023-Q4',0.43,0.25,?)`,
+      ).bind(new Date().toISOString()),
+      env.DB.prepare(
+        `INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin, roe_ttm, fetched_at) VALUES ('2330','2023-Q3',0.41,0.25,?)`,
+      ).bind(new Date().toISOString()),
+      env.DB.prepare(
+        `INSERT INTO fundamentals_monthly (symbol, month, revenue, revenue_yoy, fetched_at) VALUES ('2330','2024-01',1000,0.1,?)`,
+      ).bind(new Date().toISOString()),
+      env.DB.prepare(
+        `INSERT INTO fundamentals_monthly (symbol, month, revenue, revenue_yoy, fetched_at) VALUES ('2330','2024-02',1000,0.2,?)`,
+      ).bind(new Date().toISOString()),
+      env.DB.prepare(
+        `INSERT INTO fundamentals_monthly (symbol, month, revenue, revenue_yoy, fetched_at) VALUES ('2330','2024-03',1000,0.3,?)`,
+      ).bind(new Date().toISOString()),
+      env.DB.prepare(
+        `INSERT INTO valuation_daily (symbol, date, per, dividend_yield, fetched_at) VALUES ('2330',?,15,6.0,?)`,
+      ).bind(today, new Date().toISOString()),
+      env.DB.prepare(
+        `INSERT INTO valuation_daily (symbol, date, per, dividend_yield, fetched_at) VALUES ('2330',date(?,'-1 year'),20,2.0,?)`,
+      ).bind(today, new Date().toISOString()),
+    ]);
+    const { vi } = await import('vitest');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ status: 402, msg: 'blocked', data: [] })),
+      ),
+    );
+
+    await runCandidatePipeline(env);
+
+    const row = await env.DB.prepare(
+      `SELECT fundamental_pass, fundamental_note FROM candidates WHERE symbol = '2330'`,
+    ).first<{ fundamental_pass: number; fundamental_note: string | null }>();
+    expect(row?.fundamental_pass).toBe(1);
+    expect(row?.fundamental_note).toContain('通過');
+
+    const metrics = await env.DB.prepare(
+      `SELECT screen_pass_count, screen_fail_count, screen_nodata_count FROM metrics_daily WHERE date = ?`,
+    )
+      .bind(today)
+      .first<{ screen_pass_count: number; screen_fail_count: number; screen_nodata_count: number }>();
+    expect(metrics?.screen_pass_count).toBeGreaterThanOrEqual(1);
+  });
+
+  it('bypasses the screen entirely when screen_enabled=0 (current behaviour)', async () => {
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO replacement_policy (key, value) VALUES ('screen_enabled','0')`,
+    ).run();
+
+    await runCandidatePipeline(env);
+
+    const row = await env.DB.prepare(
+      `SELECT fundamental_pass, fundamental_note FROM candidates WHERE symbol = '2330'`,
+    ).first<{ fundamental_pass: number; fundamental_note: string | null }>();
+    expect(row?.fundamental_pass).toBe(0);
+    expect(row?.fundamental_note).toBeNull();
   });
 });
