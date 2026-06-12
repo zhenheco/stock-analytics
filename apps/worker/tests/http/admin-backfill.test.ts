@@ -122,3 +122,45 @@ describe('handleAdminBackfillFundamentals - auth + single batch', () => {
     expect(body.next_cursor).toBeNull();
   });
 });
+
+describe('handleAdminBackfillFundamentals - cursor pagination', () => {
+  it('cursor continues after a previous batch', async () => {
+    await seedWatchlist(25);
+    const res1 = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const body1 = await res1.json<{ processed: string[]; next_cursor: string | null }>();
+    expect(body1.next_cursor).toBe('SYM020');
+
+    const res2 = await handleAdminBackfillFundamentals(
+      req({ batch_size: 20, cursor: body1.next_cursor }),
+      env,
+    );
+    const body2 = await res2.json<{ processed: string[]; next_cursor: string | null }>();
+    expect(body2.processed).toEqual(['SYM021', 'SYM022', 'SYM023', 'SYM024', 'SYM025']);
+  });
+
+  it('last batch returns next_cursor null', async () => {
+    await seedWatchlist(25);
+    const res2 = await handleAdminBackfillFundamentals(
+      req({ batch_size: 20, cursor: 'SYM020' }),
+      env,
+    );
+    const body2 = await res2.json<{ processed: string[]; next_cursor: string | null }>();
+    expect(body2.processed).toHaveLength(5);
+    expect(body2.next_cursor).toBeNull();
+  });
+
+  it('exact-multiple boundary: 20 symbols, batch_size 20 returns null cursor', async () => {
+    await seedWatchlist(20);
+    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const body = await res.json<{ processed: string[]; next_cursor: string | null }>();
+    expect(body.processed).toHaveLength(20);
+    expect(body.next_cursor).toBeNull();
+  });
+
+  it('empty watchlist returns empty processed and null cursor', async () => {
+    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const body = await res.json<{ processed: string[]; next_cursor: string | null }>();
+    expect(body.processed).toEqual([]);
+    expect(body.next_cursor).toBeNull();
+  });
+});
