@@ -538,6 +538,41 @@ describe('ingest/fundamentals', () => {
     });
   });
 
+  describe('long-format date parsing', () => {
+    it.each([
+      [
+        'fetchFinancialStatements',
+        () => fetchFinancialStatements(env, '2330', '2024-Q1'),
+        [
+          { stock_id: '2330', date: '2024-03-31', type: 'IncomeAfterTaxes', value: 130, origin_name: 'x' },
+          { stock_id: '2330', date: '2024-13-31', type: 'IncomeAfterTaxes', value: 999, origin_name: 'x' },
+        ],
+      ],
+      [
+        'fetchBalanceSheet',
+        () => fetchBalanceSheet(env, '2330', '2024-Q1'),
+        [
+          { stock_id: '2330', date: '2024-03-31', type: 'Equity', value: 5000, origin_name: 'x' },
+          { stock_id: '2330', date: '2024-13-31', type: 'Equity', value: 9999, origin_name: 'x' },
+        ],
+      ],
+    ])('%s skips invalid month rows and reports parse errors', async (_name, run, rows) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(finmindResponse(rows)));
+
+      const res = await run();
+      expect(res.ok).toBe(true);
+      expect(res.rowsWritten).toBe(1);
+      expect(res.error).toBe('parse_errors=1');
+
+      const quarters = await env.DB.prepare(
+        'SELECT quarter FROM fundamentals_quarterly WHERE symbol = ? ORDER BY quarter',
+      )
+        .bind('2330')
+        .all<{ quarter: string }>();
+      expect(quarters.results.map((row) => row.quarter)).toEqual(['2024-Q1']);
+    });
+  });
+
   describe('job startup failure', () => {
     it.each([
       ['fetchValuation', () => fetchValuation(env, '2330', '2024-01-01')],

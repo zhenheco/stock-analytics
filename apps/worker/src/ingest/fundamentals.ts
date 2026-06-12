@@ -235,10 +235,14 @@ interface FinMindLongRecord {
   origin_name?: string;
 }
 
-export function quarterKeyFromDate(date: string): string {
-  const [yearPart, monthPart] = date.split('-');
-  const q = Math.ceil(Number(monthPart) / 3);
-  return `${Number(yearPart)}-Q${q}`;
+export function quarterKeyFromDate(date: string): string | null {
+  const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(date);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return null;
+  const q = Math.ceil(month / 3);
+  return `${year}-Q${q}`;
 }
 
 function quarterStartDate(quarter: string): string {
@@ -247,10 +251,20 @@ function quarterStartDate(quarter: string): string {
   return `${Number(yearPart)}-${String(startMonth).padStart(2, '0')}-01`;
 }
 
-function groupLongByQuarter(data: FinMindLongRecord[]): Map<string, Map<string, number>> {
+interface LongRowsByQuarter {
+  byQuarter: Map<string, Map<string, number>>;
+  parseErrors: number;
+}
+
+function groupLongByQuarter(data: FinMindLongRecord[]): LongRowsByQuarter {
   const out = new Map<string, Map<string, number>>();
+  let parseErrors = 0;
   for (const row of data) {
     const q = quarterKeyFromDate(row.date);
+    if (q === null) {
+      parseErrors += 1;
+      continue;
+    }
     let inner = out.get(q);
     if (!inner) {
       inner = new Map<string, number>();
@@ -258,7 +272,11 @@ function groupLongByQuarter(data: FinMindLongRecord[]): Map<string, Map<string, 
     }
     inner.set(row.type, row.value);
   }
-  return out;
+  return { byQuarter: out, parseErrors };
+}
+
+function parseErrorSummary(parseErrors: number): string | null {
+  return parseErrors > 0 ? `parse_errors=${parseErrors}` : null;
 }
 
 function grossMargin(t: Map<string, number>): number | null {
@@ -294,10 +312,10 @@ export async function fetchFinancialStatements(
       quarterStartDate(startQuarter),
       todayDate(),
     );
-    const byQuarter = groupLongByQuarter(data);
+    const grouped = groupLongByQuarter(data);
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
-    for (const [quarter, t] of byQuarter) {
+    for (const [quarter, t] of grouped.byQuarter) {
       const eps = t.get('EPS') ?? null;
       const netIncome = t.get('IncomeAfterTaxes') ?? null;
       stmts.push(
@@ -319,7 +337,7 @@ export async function fetchFinancialStatements(
     if (stmts.length > 0) await batchWrite(db, stmts);
     await recomputeRoeTtmWithContext(db, symbol);
     await finishJob(db, jobId, 'success', stmts.length);
-    return { ok: true, symbol, rowsWritten: stmts.length, error: null };
+    return { ok: true, symbol, rowsWritten: stmts.length, error: parseErrorSummary(grouped.parseErrors) };
   } catch (err) {
     const message = (err as Error).message;
     await finishFailedJobBestEffort(db, jobId, message);
@@ -396,10 +414,10 @@ export async function fetchBalanceSheet(
       quarterStartDate(startQuarter),
       todayDate(),
     );
-    const byQuarter = groupLongByQuarter(data);
+    const grouped = groupLongByQuarter(data);
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
-    for (const [quarter, t] of byQuarter) {
+    for (const [quarter, t] of grouped.byQuarter) {
       const equity = t.get('Equity');
       if (equity === undefined) continue;
       stmts.push(
@@ -417,7 +435,7 @@ export async function fetchBalanceSheet(
     if (stmts.length > 0) await batchWrite(db, stmts);
     await recomputeRoeTtmWithContext(db, symbol);
     await finishJob(db, jobId, 'success', stmts.length);
-    return { ok: true, symbol, rowsWritten: stmts.length, error: null };
+    return { ok: true, symbol, rowsWritten: stmts.length, error: parseErrorSummary(grouped.parseErrors) };
   } catch (err) {
     const message = (err as Error).message;
     await finishFailedJobBestEffort(db, jobId, message);
