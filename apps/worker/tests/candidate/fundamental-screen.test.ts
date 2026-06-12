@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { env } from 'cloudflare:test';
+import { applyAllMigrations } from '../apply-migrations';
+import {
+  screenCandidates,
+  loadScreenPolicy,
+  type ScreenPolicy,
+} from '../../src/candidate/fundamental-screen';
+
+const TODAY = (() => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10))();
+
+function monthsAgo(months: number): string {
+  const d = new Date(Date.now() + 8 * 3600_000);
+  d.setMonth(d.getMonth() - months);
+  return d.toISOString().slice(0, 10);
+}
+
+async function seedUniverse(symbol: string, industry: string | null): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO universe (symbol, name, market, industry, is_active)
+     VALUES (?, ?, 'TWSE', ?, 1)
+     ON CONFLICT(symbol) DO UPDATE SET industry = excluded.industry`,
+  )
+    .bind(symbol, symbol, industry)
+    .run();
+}
+
+async function seedQuarter(
+  symbol: string,
+  quarter: string,
+  gross: number | null,
+  roe: number | null,
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin, roe_ttm, fetched_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  )
+    .bind(symbol, quarter, gross, roe, new Date().toISOString())
+    .run();
+}
+
+async function seedMonth(symbol: string, month: string, yoy: number | null): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO fundamentals_monthly (symbol, month, revenue, revenue_yoy, fetched_at)
+     VALUES (?, ?, 1000, ?, ?)`,
+  )
+    .bind(symbol, month, yoy, new Date().toISOString())
+    .run();
+}
+
+async function seedValuation(
+  symbol: string,
+  date: string,
+  per: number | null,
+  yld: number | null,
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO valuation_daily (symbol, date, per, dividend_yield, fetched_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  )
+    .bind(symbol, date, per, yld, new Date().toISOString())
+    .run();
+}
+
+// Block all real network so on-demand fetch never hits FinMind in these
+// "data already present" tests (a fetch would be a quota error / non-determinism).
+function blockFetch(): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ status: 402, msg: 'blocked in test', data: [] })),
+    ),
+  );
+}
+
+const POLICY: ScreenPolicy = {
+  enabled: true,
+  roeMin: 0.1,
+  gmDeclineQuarters: 2,
+  revenueYoyMin: 0.0,
+  perPercentileMax: 0.6,
+};
+
+describe('screenCandidates', () => {
+  beforeEach(async () => {
+    await applyAllMigrations(env.DB);
+    await env.DB.exec(
+      'DELETE FROM universe; DELETE FROM fundamentals_quarterly; ' +
+        'DELETE FROM fundamentals_monthly; DELETE FROM valuation_daily; ' +
+        'DELETE FROM replacement_policy; DELETE FROM ingest_jobs;',
+    );
+    blockFetch();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('passes a symbol with all 3 quality conditions + a valuation condition met', async () => {
+    await seedUniverse('2330', '半導體');
+    // Quality 1: roe_ttm 0.25 > 0.1
+    // Quality 2: gross margin rising (0.40 -> 0.42 -> 0.45), not declining
+    await seedQuarter('2330', '2023-Q3', 0.4, 0.25);
+    await seedQuarter('2330', '2023-Q4', 0.42, 0.25);
+    await seedQuarter('2330', '2024-Q1', 0.45, 0.25);
+    // Quality 3: 3-month-avg YoY = (0.1+0.2+0.3)/3 = 0.2 > 0
+    await seedMonth('2330', '2024-01', 0.1);
+    await seedMonth('2330', '2024-02', 0.2);
+    await seedMonth('2330', '2024-03', 0.3);
+    // Valuation B: today's yield 5.0 > 3-year mean (2.0,3.0 => mean 2.5)
+    await seedValuation('2330', monthsAgo(12), 18, 2.0);
+    await seedValuation('2330', monthsAgo(6), 19, 3.0);
+    await seedValuation('2330', TODAY, 17, 5.0);
+
+    const res = await screenCandidates(env, ['2330'], POLICY);
+
+    expect(res).toHaveLength(1);
+    expect(res[0]).toMatchObject({ symbol: '2330', pass: true, nodata: false });
+    expect(res[0]!.note).toContain('通過');
+  });
+
+  it('loadScreenPolicy reads KV with slice-1 defaults', async () => {
+    // No KV rows seeded -> all fall back to defaults.
+    const p = await loadScreenPolicy(env.DB);
+    expect(p).toEqual({
+      enabled: true,
+      roeMin: 0.1,
+      gmDeclineQuarters: 2,
+      revenueYoyMin: 0.0,
+      perPercentileMax: 0.6,
+    });
+
+    await env.DB.prepare(
+      `INSERT INTO replacement_policy (key, value) VALUES ('screen_enabled','0')`,
+    ).run();
+    const p2 = await loadScreenPolicy(env.DB);
+    expect(p2.enabled).toBe(false);
+  });
+});
