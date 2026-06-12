@@ -135,4 +135,57 @@ describe('screenCandidates', () => {
     const p2 = await loadScreenPolicy(env.DB);
     expect(p2.enabled).toBe(false);
   });
+
+  describe('quality-gate fail reasons', () => {
+    it('fails (not nodata) when ROE below threshold, note names ROE', async () => {
+      await seedUniverse('1101', '水泥');
+      await seedQuarter('1101', '2024-Q1', 0.4, 0.05);
+      await seedQuarter('1101', '2023-Q4', 0.4, 0.05);
+      await seedQuarter('1101', '2023-Q3', 0.4, 0.05);
+      await seedMonth('1101', '2024-01', 0.1);
+      await seedMonth('1101', '2024-02', 0.1);
+      await seedMonth('1101', '2024-03', 0.1);
+      await seedValuation('1101', TODAY, 10, 6.0);
+      await seedValuation('1101', monthsAgo(12), 10, 2.0);
+
+      const [r] = await screenCandidates(env, ['1101'], POLICY);
+      expect(r).toMatchObject({ symbol: '1101', pass: false, nodata: false });
+      expect(r.note).toContain('ROE');
+      expect(r.note).not.toContain('資料不足');
+    });
+
+    it('fails when gross margin declined gmDeclineQuarters consecutive quarters', async () => {
+      await seedUniverse('2002', '鋼鐵');
+      // DESC: 0.30 < 0.35 < 0.40 => declining 2 consecutive quarters newest-first
+      await seedQuarter('2002', '2024-Q1', 0.3, 0.2);
+      await seedQuarter('2002', '2023-Q4', 0.35, 0.2);
+      await seedQuarter('2002', '2023-Q3', 0.4, 0.2);
+      await seedMonth('2002', '2024-01', 0.1);
+      await seedMonth('2002', '2024-02', 0.1);
+      await seedMonth('2002', '2024-03', 0.1);
+      await seedValuation('2002', TODAY, 10, 6.0);
+      await seedValuation('2002', monthsAgo(12), 10, 2.0);
+
+      const [r] = await screenCandidates(env, ['2002'], POLICY);
+      expect(r).toMatchObject({ pass: false, nodata: false });
+      expect(r.note).toContain('毛利率連2季下滑');
+    });
+
+    it('fails when 3-month-avg revenue YoY not above min', async () => {
+      await seedUniverse('2603', '航運');
+      await seedQuarter('2603', '2024-Q1', 0.45, 0.2);
+      await seedQuarter('2603', '2023-Q4', 0.42, 0.2);
+      await seedQuarter('2603', '2023-Q3', 0.4, 0.2);
+      // avg YoY = (-0.1 + -0.2 + -0.3)/3 = -0.2 <= 0
+      await seedMonth('2603', '2024-01', -0.1);
+      await seedMonth('2603', '2024-02', -0.2);
+      await seedMonth('2603', '2024-03', -0.3);
+      await seedValuation('2603', TODAY, 10, 6.0);
+      await seedValuation('2603', monthsAgo(12), 10, 2.0);
+
+      const [r] = await screenCandidates(env, ['2603'], POLICY);
+      expect(r).toMatchObject({ pass: false, nodata: false });
+      expect(r.note).toContain('YoY');
+    });
+  });
 });
