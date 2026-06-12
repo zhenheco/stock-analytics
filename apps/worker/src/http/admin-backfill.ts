@@ -27,6 +27,20 @@ interface BackfillResult {
   errors: BackfillError[];
 }
 
+interface BackfillDependencies {
+  fetchValuation: (env: Env, symbol: string, startDate: string) => Promise<unknown>;
+  fetchMonthRevenue: (env: Env, symbol: string, startMonth: string) => Promise<unknown>;
+  fetchFinancialStatements: (env: Env, symbol: string, startQuarter: string) => Promise<unknown>;
+  fetchBalanceSheet: (env: Env, symbol: string, startQuarter: string) => Promise<unknown>;
+}
+
+const DEFAULT_BACKFILL_DEPS: BackfillDependencies = {
+  fetchValuation,
+  fetchMonthRevenue,
+  fetchFinancialStatements,
+  fetchBalanceSheet,
+};
+
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
 }
@@ -84,6 +98,7 @@ export async function handleAdminBackfillFundamentals(
   request: Request,
   env: Env,
   now: Date = new Date(),
+  deps: BackfillDependencies = DEFAULT_BACKFILL_DEPS,
 ): Promise<Response> {
   if (!verifyAdminAuth(request, env.ADMIN_BEARER_TOKEN)) {
     return new Response(JSON.stringify({ ok: false, error: 'unauthorized' }), {
@@ -118,10 +133,10 @@ export async function handleAdminBackfillFundamentals(
 
   for (const symbol of batch) {
     try {
-      assertFetchSucceeded(await fetchValuation(env, symbol, valuationStart));
-      assertFetchSucceeded(await fetchMonthRevenue(env, symbol, monthStart));
-      assertFetchSucceeded(await fetchFinancialStatements(env, symbol, quarterStart));
-      assertFetchSucceeded(await fetchBalanceSheet(env, symbol, quarterStart));
+      assertFetchSucceeded(await deps.fetchValuation(env, symbol, valuationStart));
+      assertFetchSucceeded(await deps.fetchMonthRevenue(env, symbol, monthStart));
+      assertFetchSucceeded(await deps.fetchFinancialStatements(env, symbol, quarterStart));
+      assertFetchSucceeded(await deps.fetchBalanceSheet(env, symbol, quarterStart));
       processed.push(symbol);
     } catch (err) {
       errors.push({ symbol, error: (err as Error).message });

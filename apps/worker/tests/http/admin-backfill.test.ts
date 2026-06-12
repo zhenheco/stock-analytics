@@ -18,9 +18,24 @@ vi.mock('../../src/ingest/fundamentals', () => ({
   fetchBalanceSheet: (...a: unknown[]) => fetchers.fetchBalanceSheet(...a),
 }));
 
-import { handleAdminBackfillFundamentals } from '../../src/http/admin-backfill';
+const { handleAdminBackfillFundamentals } = await import('../../src/http/admin-backfill');
 
 const TOKEN = 'test-admin-token';
+const backfillDeps = {
+  fetchValuation: fetchers.fetchValuation,
+  fetchMonthRevenue: fetchers.fetchMonthRevenue,
+  fetchFinancialStatements: fetchers.fetchFinancialStatements,
+  fetchBalanceSheet: fetchers.fetchBalanceSheet,
+};
+
+function handle(request: Request): Promise<Response> {
+  return handleAdminBackfillFundamentals(
+    request,
+    env,
+    new Date('2026-06-12T00:00:00Z'),
+    backfillDeps,
+  );
+}
 
 async function seedWatchlist(count: number): Promise<void> {
   const stmts = [];
@@ -63,7 +78,7 @@ afterEach(() => {
 describe('handleAdminBackfillFundamentals - auth + single batch', () => {
   it('401 when Bearer header missing', async () => {
     await seedWatchlist(3);
-    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }, false), env);
+    const res = await handle(req({ batch_size: 20 }, false));
     expect(res.status).toBe(401);
     expect(fetchers.fetchValuation).not.toHaveBeenCalled();
   });
@@ -75,13 +90,13 @@ describe('handleAdminBackfillFundamentals - auth + single batch', () => {
       headers: { authorization: 'Bearer nope', 'content-type': 'application/json' },
       body: JSON.stringify({ batch_size: 20 }),
     });
-    const res = await handleAdminBackfillFundamentals(bad, env);
+    const res = await handle(bad);
     expect(res.status).toBe(401);
   });
 
   it('batch_size=20 processes first 20 watchlist symbols and returns next_cursor', async () => {
     await seedWatchlist(25);
-    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const res = await handle(req({ batch_size: 20 }));
     expect(res.status).toBe(200);
     const body = await res.json<{
       processed: string[];
@@ -103,7 +118,7 @@ describe('handleAdminBackfillFundamentals - auth + single batch', () => {
 
   it('defaults batch_size to 20 when omitted', async () => {
     await seedWatchlist(25);
-    const res = await handleAdminBackfillFundamentals(req({}), env);
+    const res = await handle(req({}));
     const body = await res.json<{ processed: string[]; next_cursor: string | null }>();
     expect(body.processed).toHaveLength(20);
     expect(body.next_cursor).toBe('SYM020');
@@ -115,7 +130,7 @@ describe('handleAdminBackfillFundamentals - auth + single batch', () => {
       method: 'POST',
       headers: { authorization: `Bearer ${TOKEN}` },
     });
-    const res = await handleAdminBackfillFundamentals(noBody, env);
+    const res = await handle(noBody);
     expect(res.status).toBe(200);
     const body = await res.json<{ processed: string[]; next_cursor: string | null }>();
     expect(body.processed).toEqual(['SYM001', 'SYM002', 'SYM003']);
@@ -126,24 +141,18 @@ describe('handleAdminBackfillFundamentals - auth + single batch', () => {
 describe('handleAdminBackfillFundamentals - cursor pagination', () => {
   it('cursor continues after a previous batch', async () => {
     await seedWatchlist(25);
-    const res1 = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const res1 = await handle(req({ batch_size: 20 }));
     const body1 = await res1.json<{ processed: string[]; next_cursor: string | null }>();
     expect(body1.next_cursor).toBe('SYM020');
 
-    const res2 = await handleAdminBackfillFundamentals(
-      req({ batch_size: 20, cursor: body1.next_cursor }),
-      env,
-    );
+    const res2 = await handle(req({ batch_size: 20, cursor: body1.next_cursor }));
     const body2 = await res2.json<{ processed: string[]; next_cursor: string | null }>();
     expect(body2.processed).toEqual(['SYM021', 'SYM022', 'SYM023', 'SYM024', 'SYM025']);
   });
 
   it('last batch returns next_cursor null', async () => {
     await seedWatchlist(25);
-    const res2 = await handleAdminBackfillFundamentals(
-      req({ batch_size: 20, cursor: 'SYM020' }),
-      env,
-    );
+    const res2 = await handle(req({ batch_size: 20, cursor: 'SYM020' }));
     const body2 = await res2.json<{ processed: string[]; next_cursor: string | null }>();
     expect(body2.processed).toHaveLength(5);
     expect(body2.next_cursor).toBeNull();
@@ -151,14 +160,14 @@ describe('handleAdminBackfillFundamentals - cursor pagination', () => {
 
   it('exact-multiple boundary: 20 symbols, batch_size 20 returns null cursor', async () => {
     await seedWatchlist(20);
-    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const res = await handle(req({ batch_size: 20 }));
     const body = await res.json<{ processed: string[]; next_cursor: string | null }>();
     expect(body.processed).toHaveLength(20);
     expect(body.next_cursor).toBeNull();
   });
 
   it('empty watchlist returns empty processed and null cursor', async () => {
-    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const res = await handle(req({ batch_size: 20 }));
     const body = await res.json<{ processed: string[]; next_cursor: string | null }>();
     expect(body.processed).toEqual([]);
     expect(body.next_cursor).toBeNull();
@@ -173,7 +182,7 @@ describe('handleAdminBackfillFundamentals - error isolation', () => {
       if (symbol === 'SYM002') throw new Error('FinMind 429');
     });
 
-    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const res = await handle(req({ batch_size: 20 }));
     expect(res.status).toBe(200);
     const body = await res.json<{
       processed: string[];
@@ -194,7 +203,7 @@ describe('handleAdminBackfillFundamentals - error isolation', () => {
       if (symbol === 'SYM001') throw new Error('boom');
     });
 
-    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const res = await handle(req({ batch_size: 20 }));
     const body = await res.json<{
       processed: string[];
       next_cursor: string | null;
@@ -216,7 +225,7 @@ describe('handleAdminBackfillFundamentals - error isolation', () => {
       return { ok: true, symbol, rowsWritten: 1, error: null };
     });
 
-    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const res = await handle(req({ batch_size: 20 }));
     const body = await res.json<{
       processed: string[];
       errors: { symbol: string; error: string }[];
