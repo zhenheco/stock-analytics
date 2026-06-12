@@ -81,10 +81,14 @@ async function parseBody(request: Request): Promise<BackfillRequestBody> {
 }
 
 function clampBatchSize(value: number | undefined): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
     return DEFAULT_BATCH_SIZE;
   }
-  return Math.min(Math.floor(value), MAX_BATCH_SIZE);
+  const floored = Math.floor(value);
+  if (floored <= 0) {
+    return DEFAULT_BATCH_SIZE;
+  }
+  return Math.min(floored, MAX_BATCH_SIZE);
 }
 
 function assertFetchSucceeded(result: unknown): void {

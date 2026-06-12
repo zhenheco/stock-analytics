@@ -124,6 +124,15 @@ describe('handleAdminBackfillFundamentals - auth + single batch', () => {
     expect(body.next_cursor).toBe('SYM020');
   });
 
+  it('defaults fractional batch_size below 1 instead of completing without progress', async () => {
+    await seedWatchlist(25);
+    const res = await handle(req({ batch_size: 0.5 }));
+    const body = await res.json<{ processed: string[]; next_cursor: string | null }>();
+
+    expect(body.processed).toHaveLength(20);
+    expect(body.next_cursor).toBe('SYM020');
+  });
+
   it('tolerates empty / missing JSON body (uses defaults)', async () => {
     await seedWatchlist(3);
     const noBody = new Request('https://w/admin/backfill-fundamentals', {
