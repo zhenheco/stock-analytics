@@ -168,8 +168,8 @@ describe('screenCandidates', () => {
 
       const [r] = await screenCandidates(env, ['1101'], POLICY);
       expect(r).toMatchObject({ symbol: '1101', pass: false, nodata: false });
-      expect(r.note).toContain('ROE');
-      expect(r.note).not.toContain('資料不足');
+      expect(r!.note).toContain('ROE');
+      expect(r!.note).not.toContain('資料不足');
     });
 
     it('fails when gross margin declined gmDeclineQuarters consecutive quarters', async () => {
@@ -186,7 +186,7 @@ describe('screenCandidates', () => {
 
       const [r] = await screenCandidates(env, ['2002'], POLICY);
       expect(r).toMatchObject({ pass: false, nodata: false });
-      expect(r.note).toContain('毛利率連2季下滑');
+      expect(r!.note).toContain('毛利率連2季下滑');
     });
 
     it('fails when 3-month-avg revenue YoY not above min', async () => {
@@ -203,7 +203,7 @@ describe('screenCandidates', () => {
 
       const [r] = await screenCandidates(env, ['2603'], POLICY);
       expect(r).toMatchObject({ pass: false, nodata: false });
-      expect(r.note).toContain('YoY');
+      expect(r!.note).toContain('YoY');
     });
   });
 
@@ -212,7 +212,7 @@ describe('screenCandidates', () => {
       await seedUniverse('9999', '其他');
       const [r] = await screenCandidates(env, ['9999'], POLICY);
       expect(r).toMatchObject({ symbol: '9999', pass: false, nodata: true });
-      expect(r.note).toContain('資料不足');
+      expect(r!.note).toContain('資料不足');
     });
 
     it('fail-closed when revenue YoY has fewer than 3 months', async () => {
@@ -226,8 +226,8 @@ describe('screenCandidates', () => {
 
       const [r] = await screenCandidates(env, ['8888'], POLICY);
       expect(r).toMatchObject({ pass: false, nodata: true });
-      expect(r.note).toContain('資料不足');
-      expect(r.note).toContain('月營收');
+      expect(r!.note).toContain('資料不足');
+      expect(r!.note).toContain('月營收');
     });
 
     it('financial-sector symbol skips the gross-margin condition and can pass', async () => {
@@ -256,7 +256,7 @@ describe('screenCandidates', () => {
 
       const [r] = await screenCandidates(env, ['2330'], POLICY);
       expect(r).toMatchObject({ pass: false, nodata: true });
-      expect(r.note).toContain('毛利率');
+      expect(r!.note).toContain('毛利率');
     });
   });
 
@@ -304,7 +304,7 @@ describe('screenCandidates', () => {
 
       const [r] = await screenCandidates(env, ['3008'], POLICY);
       expect(r).toMatchObject({ pass: false, nodata: true });
-      expect(r.note).toContain('估值資料不足');
+      expect(r!.note).toContain('估值資料不足');
     });
 
     it('fails valuation (not nodata) when PER expensive and yield below mean', async () => {
@@ -323,7 +323,7 @@ describe('screenCandidates', () => {
 
       const [r] = await screenCandidates(env, ['6505'], POLICY);
       expect(r).toMatchObject({ pass: false, nodata: false });
-      expect(r.note).toContain('估值未過');
+      expect(r!.note).toContain('估值未過');
     });
   });
 

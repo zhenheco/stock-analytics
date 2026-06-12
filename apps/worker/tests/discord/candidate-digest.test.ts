@@ -326,4 +326,35 @@ describe('publishCandidateDigest', () => {
     ).first<{ full_card_count: number; summarized_card_count: number }>();
     expect(run).toEqual({ full_card_count: 1, summarized_card_count: 2 });
   });
+
+  it('shows fundamental_note on the add card and tolerates null on old rows', async () => {
+    await env.DB.prepare(
+      `UPDATE candidates SET fundamental_pass = 1, fundamental_note = '通過基本面閘門'
+        WHERE symbol = '2330' AND run_date = ?`,
+    )
+      .bind(todayTpe())
+      .run();
+    await env.DB.prepare(
+      `UPDATE candidates SET fundamental_pass = 0, fundamental_note = NULL
+        WHERE symbol = '2317' AND run_date = ?`,
+    )
+      .bind(todayTpe())
+      .run();
+
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(
+      new Response(JSON.stringify({ id: 'digest-1' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    ));
+    globalThis.fetch = fetchMock;
+
+    await publishCandidateDigest(env);
+
+    const bodies = fetchMock.mock.calls
+      .map(([, init]) => String((init as RequestInit)?.body ?? ''))
+      .join('\n');
+    expect(bodies).toContain('基本面：通過基本面閘門');
+    expect(bodies).not.toContain('基本面：null');
+  });
 });
