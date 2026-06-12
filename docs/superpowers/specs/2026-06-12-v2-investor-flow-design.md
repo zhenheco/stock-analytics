@@ -1,269 +1,188 @@
-# v2.0 投資人決策框架設計（基本面層 + 投資人角色重塑）
+# v2.0 投資人決策框架（基本面層 + 投資人角色重塑）— SPEC
 
 **Date**: 2026-06-12
-**Status**: Approved design, pending implementation plan
+**Status**: Approved design, /go input
 **Supersedes (部分章節)**: `2026-05-01-revised-design.md` §1.A/§1.B 的選股與分析邏輯
 **Companion**: `2026-04-10-tw-stock-assistant-design.md`、`2026-05-01-revised-design.md`
 
----
-
-## 0. 摘要與已裁決決策
-
-把現有「新聞/社群/技術面」驅動的選股流程，重塑為專業投資人決策框架：**基本面定價值、消息面定時機**。
-
-| # | 決策 | 裁決 |
-|---|------|------|
-| 1 | Refactor 範圍 | 保留現有 ingest/Discord 架構，新增基本面層 + 重塑 LLM 角色（不砍掉重練） |
-| 2 | 決策框架 | 兩階段：基本面硬閘門篩「值得買」，消息面催化劑決定「現在買」 |
-| 3 | 價值篩選標準 | 品質成長（ROE、毛利率、月營收 YoY）+ 估值門檻（PER 自身歷史百分位 / 殖利率），參數化存 DB |
-| 4 | 操作風格 | 短中線（4 週上限 + TP）改為波段持有，論點失效才出場，保留硬停損（-5% → -7%） |
-| 5 | 基本面資料源 | FinMind（已整合、同 token），不加新 vendor |
-
-**前提澄清**：本 repo 非 fork（GitHub `isFork: false`），無 upstream 可 pull；local main 與 origin/main 同步。
+**前提澄清**：本 repo 非 fork（GitHub `isFork: false`），無 upstream 可 pull。
 
 ---
 
-## 1. 基本面資料層
+## Problem Statement
 
-### 1.1 新增 D1 表（migration 0011）
+現有系統選股只看新聞熱度、社群聲量、技術面與籌碼訊號——完全沒有基本面。結果是：推薦清單裡混入「有話題但公司體質差」的標的，用戶無法信任「適合買」的判斷；且現行短中線格式（4 週強制出場 + 固定停利）會把基本面好的主升段部位提早剪掉。用戶要的是專業投資人的判斷方式：先確認公司值得擁有（基本價值面），再用新聞消息面決定進場時機，持有到論點失效為止。
 
-```sql
-CREATE TABLE fundamentals_monthly (
-  symbol TEXT NOT NULL REFERENCES universe(symbol),
-  month TEXT NOT NULL,                  -- 'YYYY-MM'
-  revenue REAL NOT NULL,                -- 千元
-  revenue_yoy REAL,                     -- 同月年增率（FinMind 提供或自算）
-  revenue_mom REAL,
-  fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (symbol, month)
-);
+## Solution
 
-CREATE TABLE fundamentals_quarterly (
-  symbol TEXT NOT NULL REFERENCES universe(symbol),
-  quarter TEXT NOT NULL,                -- 'YYYY-Q1'
-  eps REAL,
-  gross_margin REAL,                    -- 毛利率
-  operating_margin REAL,
-  net_income REAL,
-  equity REAL,                          -- 股東權益（BalanceSheet）
-  roe_ttm REAL,                         -- 近 4 季 net_income 合計 / 最新季 equity
-  fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (symbol, quarter)
-);
+用戶看到的改變：
 
-CREATE TABLE valuation_daily (
-  symbol TEXT NOT NULL REFERENCES universe(symbol),
-  date DATE NOT NULL,
-  per REAL,
-  pbr REAL,
-  dividend_yield REAL,
-  fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (symbol, date)
-);
-CREATE INDEX idx_valuation_symbol_date ON valuation_daily(symbol, date DESC);
-```
+1. **Watchlist 換股建議**只會出現「通過基本面閘門」的公司（ROE、毛利率、月營收成長、估值合理），每檔附通過/未過原因摘要。
+2. **每日推薦卡**從「entry/SL/TP 交易訊號」變成「投資論點卡」：投資論點 → 催化劑 → 買進區間 → 論點失效條件 → 硬停損。
+3. **持倉警示**：持有部位的基本面變壞（營收轉負、毛利下滑、估值過熱）時收到 Discord「論點失效」警示卡，由用戶決定去留，系統不自動賣。
+4. 不再有 4 週強制出場與固定停利；保留硬停損（-7%）防灾。
 
-### 1.2 Ingest 模組：`apps/worker/src/ingest/fundamentals.ts`
+## User Stories
 
-| 函式 | FinMind dataset | 內容 |
-|------|----------------|------|
-| `fetchMonthRevenue` | TaiwanStockMonthRevenue | 月營收 + YoY |
-| `fetchFinancialStatements` | TaiwanStockFinancialStatements | EPS、毛利率、營益率、稅後淨利 |
-| `fetchBalanceSheet` | TaiwanStockBalanceSheet | 股東權益（算 ROE 用） |
-| `fetchValuation` | TaiwanStockPER | PER / PBR / 殖利率（日頻） |
+1. As a 投資人, I want 候選股先過基本面品質篩選（ROE > 10%、毛利率未連 2 季下滑、月營收 3 月均 YoY > 0）, so that 換股建議只含值得擁有的公司。
+2. As a 投資人, I want 估值門檻（PER 低於自身 3 年百分位 60% 或殖利率高於 3 年均值，任一即可）, so that 不在過熱價位接刀。
+3. As a 投資人, I want 通過閘門的候選依消息面催化劑強度排序（沿用現有 5 層 scoring 總分）, so that 「現在買」的時機判斷有依據。
+4. As a 投資人, I want 每檔推薦附投資論點（thesis）、催化劑清單、買進區間、論點失效條件, so that 我知道為何買、何時該認錯。
+5. As a 投資人, I want 推薦停止給固定停利價與 4 週持有上限, so that 基本面好的部位能持有到論點失效。
+6. As a 投資人, I want 硬停損保留並放寬到 -7%（LLM 上限 -10%）, so that 波段操作有容錯又有底線。
+7. As a 投資人, I want 持倉每日對照三條機器可查的失效規則（月營收 YoY 連 2 月轉負 / 毛利率連 2 季下滑 / PER > 自身 3 年 90 百分位）, so that 論點失效當天就知道。
+8. As a 投資人, I want 失效警示只推 Discord 不自動賣, so that 最終決定權在我。
+9. As a 投資人, I want 基本面資料缺失的候選標示「資料不足」而非「不合格」, so that 新上市/特殊產業不被誤判。
+10. As a 投資人, I want 金融股豁免毛利率條件, so that 產業特性不同的公司不被錯殺。
+11. As a 運維者, I want 閘門參數（ROE 門檻、PER 百分位等）存 DB KV 可調, so that 校準不改 code。
+12. As a 運維者, I want `screen_enabled` 一鍵停用閘門回退舊行為, so that 閘門過嚴清空候選時可即時回退。
+13. As a 運維者, I want 基本面只抓 watchlist + 當日 candidates（非全 universe），on-demand 補抓單次上限 60 次, so that FinMind quota 不爆。
+14. As a 運維者, I want admin endpoint 分批 backfill 3 年 PER / 24 月營收 / 8 季財報（cursor 分頁）, so that 百分位計算有歷史基底且不撞 rate limit。
+15. As a 運維者, I want `metrics_daily` 記錄 fetch 次數與閘門通過率, so that 過嚴/過鬆有數據可校準。
+16. As a 投資人, I want LLM 分析輸入帶基本面快照與資料新鮮度標示（季報落後最多 45 天、月營收最多 10 天）, so that 分析不把舊資料當即時。
+17. As a 投資人, I want 舊 recommendations（無新欄位）在 digest 照舊格式顯示不壞版, so that 歷史紀錄可讀。
 
-沿用 `finmind.ts` 既有 client pattern（同 token、同錯誤處理、同 `ingest_jobs` logging）。
+## Modules
 
-### 1.3 抓取範圍與頻率（quota 控制）
+| Module | 職責（一句） | 公開介面（窄） | 新建/修改 |
+|---|---|---|---|
+| `ingest/fundamentals.ts` | 從 FinMind 抓月營收/財報/資產負債/估值寫入 D1 | `fetchMonthRevenue(token, symbol, start)` / `fetchFinancialStatements(...)` / `fetchBalanceSheet(...)` / `fetchValuation(...)` → rows | 新建 |
+| `candidate/fundamental-screen.ts` | 對候選集合套品質+估值雙閘門，回 pass/fail + 原因 | `screenCandidates(db, symbols, policy) -> ScreenResult[]` | 新建 |
+| `candidate/pipeline.ts` | 在 combine 後插入閘門：top 150 → 閘門 → top 50 | 既有 `runCandidatePipeline(env)` 簽名不變 | 修改 |
+| `llm/sonnet-analyze.ts` + `llm/pipeline.ts` | 投資人 persona v2、輸入加基本面快照、輸出加 thesis/catalysts/invalidation | 既有函式簽名不變，`AnalysisResult` 加欄位 | 修改 |
+| `crons/position-review.ts`（自 `runStopLossTakeProfit` 擴充） | 硬停損 + 三條失效規則檢查 + Discord 警示 | `runPositionReview(env)` | 修改 |
+| `http/admin-backfill.ts` | 分批 backfill 基本面歷史（cursor 分頁） | `POST /admin/backfill-fundamentals {batch_size, cursor?}` | 新建 |
+| `discord/candidate-digest.ts` / `discord/publisher.ts` | digest 顯示 fundamental_note；推薦卡改論點式 | 既有函式簽名不變 | 修改 |
+| migration 0011 | 三新表 + candidates/recommendations/metrics_daily 欄位 + KV 預設值 | SQL migration | 新建 |
 
-**不抓全 universe（~2000 支）**，只抓兩個集合：
-- **Watchlist（100 支）**：排程刷新
-- **當日 candidates**：閘門執行時 on-demand 補抓（見 §2.3）
+## Implementation Decisions
 
-| Cron（TPE） | 動作 |
-|-------------|------|
-| 13:50 平日（05:50 UTC，新 cron） | watchlist 全員 `valuation_daily` 當日值；每月 1-10 號加查 `fundamentals_monthly` 新月份；財報公布窗（5/15、8/14、11/14、3/31 前後 7 天）加查 `fundamentals_quarterly` |
+- **Schema**（migration 0011）：
+  - 新表 `fundamentals_monthly`（PK symbol+month；revenue, revenue_yoy, revenue_mom）
+  - 新表 `fundamentals_quarterly`（PK symbol+quarter；eps, gross_margin, operating_margin, net_income, equity, roe_ttm = 近 4 季 net_income 合計 / 最新季 equity）
+  - 新表 `valuation_daily`（PK symbol+date；per, pbr, dividend_yield；index symbol+date DESC）
+  - `candidates` 加 `fundamental_pass INTEGER DEFAULT 0`、`fundamental_note TEXT`
+  - `recommendations` 加 `thesis TEXT`、`catalysts TEXT`(JSON array)、`invalidation_conditions TEXT`(JSON array)；`take_profit` 欄位保留但停止填寫（恆 null，向下相容）
+  - `metrics_daily` 加 `fundamentals_fetch_count`、`screen_pass_count`、`screen_fail_count`、`screen_nodata_count`
+  - `replacement_policy` KV 新 keys：`screen_roe_min=0.10`、`screen_gm_decline_quarters=2`、`screen_revenue_yoy_min=0.0`、`screen_per_percentile_max=0.60`、`screen_enabled=1`、`hard_stop_loss_pct=-0.07`
+- **API contract**：`POST /admin/backfill-fundamentals`（ADMIN_BEARER_TOKEN 驗證）req `{batch_size: 20, cursor?: "<symbol>"}` → res `{processed: [...], next_cursor: string|null, errors: [...]}`。每批：PER 3 年日頻 + 月營收 24 月 + 季報 8 季。
+- **架構決策 — 硬閘門而非加權合分**：基本面當 gate（先「值得買」）、現有 combiner 總分當催化劑排序（再「現在買」）。否決加權合分因兩面訊號互相稀釋、可解釋性差；符合既有「規則先於 LLM」原則。combiner 權重不動（rule 0.4/stat 0.2/llm 0.1/tech 0.2/liq 0.1），改取 top 150（原 50）給閘門過濾空間，通過者取 top 50 寫 candidates。
+- **缺資料政策 fail-closed**：缺必要資料不過閘門、digest 標「資料不足」；金融股（依 `universe.industry`）豁免毛利率條件。
+- **第三方/整合**：FinMind 既有 token，4 個 dataset：TaiwanStockMonthRevenue / TaiwanStockFinancialStatements / TaiwanStockBalanceSheet / TaiwanStockPER。沿用 `finmind.ts` client pattern + `ingest_jobs` logging。不加新 vendor。
+- **安全/權限**：backfill endpoint 走既有 ADMIN_BEARER_TOKEN；無新 secret；LLM 輸出新欄位（thesis/catalysts/invalidation）入 DB 一律 prepared statement bind（沿用既有紀律）。
+- **邊界/效能**：
+  - 抓取範圍 = watchlist 100 + 當日 candidates，不抓全 universe（~2000）
+  - 閘門 on-demand 補抓單次 run 上限 60 fetch，超過 fail-closed + 標示；抓到即寫 D1 次日命中快取
+  - 新 cron 13:50 TPE（05:50 UTC 平日）：watchlist 估值日更；每月 1-10 號查新月營收；財報窗（5/15、8/14、11/14、3/31 前後 7 天）查季報
+  - 資料新鮮度標示進 LLM prompt（季報落後 ≤45 天、月營收 ≤10 天）
+  - D1 寫入沿用 `db.batch()`（≤100 statements/批）
 
-### 1.4 一次性 backfill
+## Testing Decisions
 
-閘門的 PER 百分位需 3 年歷史。新增 admin endpoint：
+| Module | 要測? | 測什麼外部行為 | Prior art（既有同類測試） |
+|---|---|---|---|
+| migration 0011 | ✅ | 三新表存在、ALTER 欄位存在、KV 預設值就位 | `tests/migrations/0010_usage_loop_observability.test.ts` |
+| `ingest/fundamentals.ts` | ✅ | mock FinMind response → 正確 rows 入庫；ROE(TTM)、YoY 計算正確；API 失敗寫 ingest_jobs | `tests/ingest/finmind.test.ts` |
+| `candidate/fundamental-screen.ts` | ✅ | 品質/估值條件判定、fail-closed、金融股豁免、on-demand 60 cap、`screen_enabled=0` 回退、pass/fail note 內容 | `tests/candidate/rule-scorer.test.ts` |
+| `candidate/pipeline.ts`（整合） | ✅ | top 150 → 閘門 → top 50 順序；candidates 寫入含 fundamental_pass/note | `tests/candidate/pipeline.test.ts` |
+| `llm/sonnet-analyze.ts` v2 | ✅ | v2 JSON 解析、take_profit 恆 null、invalidation_conditions 為 array、基本面快照進 prompt | `tests/llm/sonnet-analyze.test.ts` |
+| `crons/position-review.ts` | ✅ | 三條失效規則命中/未命中、警示卡產出、不自動賣、硬停損仍動作 | `tests/discord/paper-trading.test.ts` |
+| `http/admin-backfill.ts` | ✅ | bearer 驗證、cursor 分頁、單批失敗回 errors 不中斷 | `tests/migrations/apply-migrations.ts` 周邊 admin 測試 |
+| `discord/candidate-digest.ts` | ✅ | fundamental_note 顯示、舊資料 null 容錯不壞版 | `tests/discord/candidate-digest.test.ts` |
 
-```
-POST /admin/backfill-fundamentals  (ADMIN_BEARER_TOKEN)
-body: { batch_size: 20, cursor?: "<symbol>" }
-```
+## Vertical Slices
 
-- 每批 20 支：PER 3 年日頻（~750 rows/支）+ 月營收 24 個月 + 季報 8 季
-- 回傳 next cursor，重複呼叫到完。watchlist 100 支 ≈ 5 批
-- FinMind rate limit（free 300 req/hr）內安全；單批失敗記 `ingest_jobs` 可重跑
+### Slice 1 — Migration 0011：基本面 schema + KV 參數
+- **Type**: AFK
+- **Blocked by**: None
+- **User stories**: #11, #12
+- **Acceptance criteria**:
+  - [ ] `pnpm test` migration 測試通過：`fundamentals_monthly` / `fundamentals_quarterly` / `valuation_daily` 三表存在且 PK/index 正確
+  - [ ] `candidates`、`recommendations`、`metrics_daily` 新欄位存在
+  - [ ] `replacement_policy` 含 6 個新 key 與預設值
+  - [ ] 既有全部測試不壞
 
----
+### Slice 2 — FinMind 基本面 fetchers
+- **Type**: AFK
+- **Blocked by**: Slice 1
+- **User stories**: #13, #16
+- **Acceptance criteria**:
+  - [ ] 4 個 fetcher 對 mock response 正確解析入庫（月營收含 YoY、季報含毛利率、資產負債含 equity、估值含 per/pbr/yield）
+  - [ ] `roe_ttm` = 近 4 季 net_income 合計 / 最新季 equity，測試驗證計算
+  - [ ] API 錯誤寫 `ingest_jobs`，不 throw 中斷上游
+  - [ ] 沿用既有 FinMind client（同 token、同 retry pattern）
 
-## 2. 兩階段決策框架（Pipeline B 改造）
+### Slice 3 — Admin backfill endpoint
+- **Type**: AFK
+- **Blocked by**: Slice 2
+- **User stories**: #14
+- **Acceptance criteria**:
+  - [ ] `POST /admin/backfill-fundamentals` 無/錯 bearer → 401
+  - [ ] `{batch_size:20}` 處理前 20 支 watchlist symbol，回 `next_cursor`
+  - [ ] 帶 cursor 續跑下一批，最後一批回 `next_cursor: null`
+  - [ ] 單 symbol 失敗入 `errors` array，不中斷整批
 
-### 2.1 新流程
+### Slice 4 — 13:50 fundamentals 刷新 cron
+- **Type**: AFK
+- **Blocked by**: Slice 2
+- **User stories**: #13, #15
+- **Acceptance criteria**:
+  - [ ] wrangler.toml 新增 `50 5 * * 1-5` trigger 並接 handler
+  - [ ] watchlist 全員當日 `valuation_daily` 寫入
+  - [ ] 每月 1-10 號路徑會查缺的新月份營收；財報窗路徑會查新季報（測試用時間 mock 驗證兩分支）
+  - [ ] `metrics_daily.fundamentals_fetch_count` 累計正確
 
-```
-13:35 ingest pipeline（不動）：cluster + entity resolve + summarize
-14:00 candidate scoring：
-  5 層 scoring → combineScores()（權重不動：rule 0.4/stat 0.2/llm 0.1/tech 0.2/liq 0.1）
-  → 取 top 150（原 top 50，放寬給閘門過濾空間）
-  → ★ 新增：基本面硬閘門 fundamental-screen.ts
-  → 通過者取 top 50 寫 candidates 表（catalyst 分數排序 = 「消息面觸發」強度）
-  → replacement 建議（機制不動）
-```
+### Slice 5 — 基本面閘門 + candidate pipeline 整合
+- **Type**: AFK
+- **Blocked by**: Slice 4
+- **User stories**: #1, #2, #3, #9, #10, #12, #15
+- **Acceptance criteria**:
+  - [ ] 品質三條件全過 + 估值任一過 → pass；任一品質不過 → fail 並寫原因到 `fundamental_note`
+  - [ ] 缺資料 → fail-closed，note 標「資料不足」；金融股跳過毛利率條件
+  - [ ] pipeline 順序：combine top 150 → 閘門 → 通過者 top 50 寫 candidates（含 fundamental_pass/note）
+  - [ ] on-demand 補抓超過 60 次 → 之後的 symbol fail-closed
+  - [ ] `screen_enabled=0` → 閘門 bypass，行為與現行一致
+  - [ ] `metrics_daily` screen_pass/fail/nodata 計數正確
+  - [ ] candidate digest 顯示 fundamental_note
 
-設計意涵：combiner 總分本質是「消息面 + 籌碼 + 技術」催化劑強度——閘門先確保「值得買」，催化劑分數只在通過者之間排「現在買」的優先序。符合規則先於 LLM 原則。
+### Slice 6 — Sonnet 投資人 persona v2 + 論點卡
+- **Type**: AFK
+- **Blocked by**: Slice 4
+- **User stories**: #4, #5, #6, #16, #17
+- **Acceptance criteria**:
+  - [ ] prompt v2（`prompt_versions: sonnet_analyze_v2`）：投資人 persona + 基本面快照區塊 + 資料新鮮度標示
+  - [ ] `AnalysisResult` v2：action 含 reduce、thesis/catalysts/invalidation_conditions 必填、take_profit 恆 null
+  - [ ] 停損約束：預設 -7%、LLM 不可超過 -10%（prompt 內 + parse 後 clamp 驗證）
+  - [ ] recommendations 寫入新欄位；Discord 推薦卡改論點式（論點→催化劑→買進區間→失效條件→停損）
+  - [ ] 舊 recommendations（新欄位 null）digest render 不壞
 
-### 2.2 閘門邏輯：`apps/worker/src/candidate/fundamental-screen.ts`
+### Slice 7 — 持倉論點監控
+- **Type**: AFK
+- **Blocked by**: Slice 6
+- **User stories**: #7, #8
+- **Acceptance criteria**:
+  - [ ] 14:45 cron 擴充：硬停損邏輯不變（含 paper 用戶自設 SL/TP）
+  - [ ] 三條失效規則機器檢查：月營收 YoY 連 2 月轉負 / 毛利率連 2 季下滑 / PER > 自身 3 年 90 百分位
+  - [ ] 命中 → Discord 警示卡（命中條件 + 原 thesis），不產生任何賣出交易
+  - [ ] 警示寫 `decision_log`
 
-**品質條件（全過）**：
-1. `roe_ttm` > `screen_roe_min`（預設 0.10）
-2. 毛利率未連續 `screen_gm_decline_quarters`（預設 2）季下滑
-3. 月營收近 3 月平均 YoY > `screen_revenue_yoy_min`（預設 0）
+## Out of Scope
 
-**估值條件（任一過）**：
-4. 當前 PER < 自身 3 年 PER 的 `screen_per_percentile_max`（預設 0.60）百分位
-5. 當前殖利率 > 自身 3 年殖利率均值
+- ingest cluster / entity resolve / summarize 流程改動
+- 23 訊號引擎本身（總分作催化劑排序沿用）
+- combiner 權重調整
+- NL router（`/ask`）、paper trading 交易機制、Discord 互動框架改動
+- 券商 API、新資料 vendor、盤中即時監控（維持 2026-05-01 spec 決議）
+- 全 universe 基本面覆蓋（只做 watchlist + candidates）
+- 自動賣出（失效警示僅通知）
 
-**缺資料政策**：fail-closed——缺任一必要資料（如新上市、金融股無毛利率）→ 不過閘門，digest 標示「資料不足」而非「不合格」。金融股豁免毛利率條件（`universe.industry` 判斷），其餘條件照跑。
+## Further Notes
 
-**參數全存 `replacement_policy` KV**（新 keys）：
-
-| Key | Default |
-|-----|---------|
-| `screen_roe_min` | 0.10 |
-| `screen_gm_decline_quarters` | 2 |
-| `screen_revenue_yoy_min` | 0.0 |
-| `screen_per_percentile_max` | 0.60 |
-| `screen_enabled` | 1（可一鍵停用回退舊行為） |
-
-### 2.3 On-demand 補抓
-
-閘門執行時，candidate symbol 若缺當日 `valuation_daily` 或最新季/月資料 → 即時補抓，單次 run 上限 60 次 fetch（超過者 fail-closed + 標示）。抓到即寫 D1，次日起命中快取。
-
-### 2.4 candidates 表 migration（0011 內）
-
-```sql
-ALTER TABLE candidates ADD COLUMN fundamental_pass INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE candidates ADD COLUMN fundamental_note TEXT;  -- 通過/未過原因摘要，digest 顯示用
-```
-
----
-
-## 3. 投資人角色重塑（Pipeline A 改造）
-
-### 3.1 Sonnet 分析 prompt v2（`prompt_versions: sonnet_analyze_v2`）
-
-Persona 從「專業台股分析師」改為：
-
-> 你是專業投資人，以基本面判斷公司價值、以新聞與消息面判斷進場時機。先問「這家公司值得擁有嗎」，再問「現在是好價格、好時機嗎」。
-
-Input 新增基本面快照區塊（從三張新表組）：
-- 近 4 季 EPS、毛利率走勢、ROE(TTM)
-- 月營收近 3 月 YoY
-- 當前 PER 與 3 年百分位、PBR、殖利率 vs 歷史均值
-- **資料新鮮度標示**（季報落後最多 45 天、月營收落後最多 10 天——prompt 內明示，防 LLM 誤當即時資料）
-
-### 3.2 Output schema v2（`AnalysisResult`）
-
-| 欄位 | 變更 |
-|------|------|
-| `action` | `buy / watch / hold / reduce / sell`（新增 reduce） |
-| `star_rating` | 保留欄位，語意改為 conviction（信念強度 1-5） |
-| `entry_low` / `entry_high` | 語意改為買進區間（buy zone） |
-| `take_profit` | **停止填寫**（欄位保留向下相容，恆 null） |
-| `stop_loss` | 保留，硬停損 |
-| `thesis` | **新增**：投資論點（1-2 句） |
-| `catalysts` | **新增**：JSON array，催化劑清單 |
-| `invalidation_conditions` | **新增**：JSON array，論點失效條件（可機器檢查的寫法，如「月營收 YoY 連 2 月轉負」） |
-| `operation` | 保留：波段操作備註 |
-| `risks` | 保留 |
-
-### 3.3 recommendations 表 migration（0011 內）
-
-```sql
-ALTER TABLE recommendations ADD COLUMN thesis TEXT;
-ALTER TABLE recommendations ADD COLUMN catalysts TEXT;                 -- JSON array
-ALTER TABLE recommendations ADD COLUMN invalidation_conditions TEXT;   -- JSON array
-```
-
-### 3.4 操作風格參數
-
-- 取消 4 週最大持有上限（原設計文件之約束作廢）
-- 硬停損預設 -5% → **-7%**，新 KV key `hard_stop_loss_pct = -0.07`（波段容錯）
-- LLM 不可放寬停損超過 -10%（原 -7% 上限同步放寬，prompt 內約束）
-
-### 3.5 Discord digest 格式
-
-推薦卡改投資論點式：`論點 → 催化劑 → 買進區間 → 失效條件 → 停損`，conviction 星級保留。免責 footer 不動。
-
----
-
-## 4. 持倉論點監控（新）
-
-擴充現有 14:45 TPE 停損檢查 cron（`runStopLossTakeProfit`）為 **position review**：
-
-1. **硬停損**：現有邏輯不動（paper positions 用戶自設 SL/TP 也不動）
-2. **論點失效檢查**（新，對 paper_positions + watchlist 內有 active recommendation 者）：
-   - 月營收 YoY 連 2 月轉負
-   - 毛利率連 2 季下滑
-   - 當前 PER > 自身 3 年 90 百分位（估值過熱）
-3. 命中 → 推 Discord「論點失效警示卡」（標示命中條件 + 原 thesis），**不自動賣**，用戶自行決定
-4. 警示寫 `decision_log`（audit trail 沿用）
-
----
-
-## 5. 不動的部分（明確排除）
-
-- ingest cluster / entity resolve / summarize 流程
-- 23 訊號引擎（簽號本身不動，total score 作為催化劑排序沿用）
-- NL router（`/ask`）、paper trading 交易機制、Discord 互動框架（deferred pattern、button handler）
-- combiner 權重（rule 0.4 / stat 0.2 / llm 0.1 / tech 0.2 / liq 0.1）
-- 不接券商 API、不加新資料 vendor、不做盤中即時監控（維持 2026-05-01 spec 決議）
-
----
-
-## 6. 可觀測性
-
-`metrics_daily` 新增欄位（migration 0011 內）：
-- `fundamentals_fetch_count`：當日 FinMind 基本面 API 呼叫數（quota 監控）
-- `screen_pass_count` / `screen_fail_count` / `screen_nodata_count`：閘門通過率（過嚴/過鬆校準依據）
-
----
-
-## 7. 風險
-
-| 風險 | 影響 | 緩解 |
-|------|------|------|
-| 季報延遲 45 天、月營收 10 號前公布 | LLM 誤當即時資料 | §3.1 資料新鮮度標示進 prompt |
-| PER 3 年 backfill 量大 | 一次跑爆 rate limit / 30s CPU | §1.4 admin endpoint 分批 + cursor |
-| 閘門過嚴 → candidates 歸零 | watchlist 永不換血 | §6 pass rate 監控 + `screen_enabled` 一鍵回退 + top 150 放寬池 |
-| 金融股/特殊產業欄位缺失 | 永遠 fail-closed 被排除 | §2.2 產業豁免規則（金融股免毛利率） |
-| invalidation 條件 LLM 寫成不可檢查的文字 | 監控落空 | prompt 給固定條件模板 + position review 只機器檢查 §4.2 三條硬規則，LLM 自由條件僅顯示用 |
-| Worker 部署狀態未知（repo 在 ZArchived） | 改完推不上去 | rollout 第 0 步先 `wrangler deployments list` 驗證 |
-| 舊 recommendations 無新欄位 | digest render 壞 | render 對 null 容錯，舊資料照舊格式顯示 |
-
----
-
-## 8. Rollout
-
-0. `wrangler deployments list` 確認 worker 存活；不在則先 redeploy 現版
-1. migration 0011（三新表 + candidates/recommendations/metrics_daily 欄位 + KV 新 keys）
-2. 部署 `ingest/fundamentals.ts` + admin backfill endpoint → 分批 backfill watchlist 100 支
-3. 部署 13:50 fundamentals cron + 閘門（`screen_enabled=1`）→ 觀察 1 週 pass rate
-4. 切 `sonnet_analyze_v2` prompt + digest 新格式 + position review
-5. 觀察 2 週：pass rate、conviction 分布、論點失效警示頻率 → 校準 KV 參數
-
----
-
-## 9. Testing（TDD，vitest pool-workers）
-
-| 測試檔 | 覆蓋 |
-|--------|------|
-| `tests/migrations/0011_fundamentals_schema.test.ts` | 三新表 + ALTER 欄位 |
-| `tests/ingest/fundamentals.test.ts` | 4 個 fetcher（mock FinMind response）+ ROE 計算 + YoY 計算 |
-| `tests/candidate/fundamental-screen.test.ts` | 品質/估值條件、fail-closed、金融股豁免、on-demand cap、`screen_enabled=0` 回退 |
-| `tests/llm/sonnet-analyze.test.ts`（擴充） | v2 schema 解析、take_profit 恆 null、invalidation_conditions 結構 |
-| `tests/crons/position-review.test.ts` | 三條失效規則命中/未命中、警示卡產出、不自動賣 |
-| `tests/discord/candidate-digest.test.ts`（擴充） | fundamental_note 顯示、null 容錯 |
+- **風險與緩解**：
+  - 季報延遲 45 天、月營收 10 號公布 → 新鮮度標示進 prompt（#16）
+  - 閘門過嚴 → pass rate 監控 + `screen_enabled` 回退 + top 150 放寬池
+  - PER 3 年 backfill 量大 → admin endpoint 分批 cursor（#14）
+  - invalidation 條件 LLM 寫成不可機器檢查 → position review 只查三條硬規則，LLM 自由條件僅顯示用
+- **Rollout 順序**：(0) `wrangler deployments list` 確認 worker 存活（repo 在 ZArchived，部署狀態未知）→ (1) migration → (2) backfill watchlist 100 支（5 批）→ (3) 閘門上線觀察 1 週 pass rate → (4) 切 v2 prompt + 論點卡 + position review → (5) 2 週後校準 KV 參數。
+- **Deploy 注意**：Cloudflare Workers（`npx wrangler deploy`）；測試 runner 為 vitest pool-workers（repo 路徑含中文曾踩 URI-encode bug，現路徑含空格但已運作中）。
+- 原 v1 spec 的「最大持有 4 週 + 停損 -5%」約束由本 spec 作廢（決策 #4）。
