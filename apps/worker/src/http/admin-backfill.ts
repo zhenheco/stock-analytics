@@ -145,7 +145,7 @@ export async function handleAdminBackfillFundamentals(
 
   const result: BackfillResult = {
     processed,
-    next_cursor: hasMore && batch.length > 0 ? batch[batch.length - 1] : null,
+    next_cursor: hasMore && batch.length > 0 ? (batch[batch.length - 1] ?? null) : null,
     errors,
   };
 
