@@ -65,12 +65,26 @@ async function hasMonthRow(env: Env, symbol: string, month: string): Promise<boo
   return row != null;
 }
 
-async function hasQuarterRow(env: Env, symbol: string, quarter: string): Promise<boolean> {
+interface QuarterCompleteness {
+  hasFinancialStatements: boolean;
+  hasBalanceSheet: boolean;
+}
+
+async function getQuarterCompleteness(
+  env: Env,
+  symbol: string,
+  quarter: string,
+): Promise<QuarterCompleteness> {
   const row = await env.DB
-    .prepare('SELECT 1 AS one FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ? LIMIT 1')
+    .prepare(
+      'SELECT eps, net_income, equity FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ? LIMIT 1',
+    )
     .bind(symbol, quarter)
-    .first<{ one: number }>();
-  return row != null;
+    .first<{ eps: number | null; net_income: number | null; equity: number | null }>();
+  return {
+    hasFinancialStatements: row?.eps != null && row.net_income != null,
+    hasBalanceSheet: row?.equity != null,
+  };
 }
 
 async function accumulateFetchCount(env: Env, date: string, count: number): Promise<void> {
@@ -128,13 +142,18 @@ export async function runFundamentalsRefresh(env: Env): Promise<void> {
       );
     }
 
-    if (expectedQuarter && !(await hasQuarterRow(env, symbol, expectedQuarter))) {
-      fetchCount += await countedFetch(`financials:${symbol}:${expectedQuarter}`, () =>
-        fetchFinancialStatements(env, symbol, expectedQuarter),
-      );
-      fetchCount += await countedFetch(`balance-sheet:${symbol}:${expectedQuarter}`, () =>
-        fetchBalanceSheet(env, symbol, expectedQuarter),
-      );
+    if (expectedQuarter) {
+      const quarterCompleteness = await getQuarterCompleteness(env, symbol, expectedQuarter);
+      if (!quarterCompleteness.hasFinancialStatements) {
+        fetchCount += await countedFetch(`financials:${symbol}:${expectedQuarter}`, () =>
+          fetchFinancialStatements(env, symbol, expectedQuarter),
+        );
+      }
+      if (!quarterCompleteness.hasBalanceSheet) {
+        fetchCount += await countedFetch(`balance-sheet:${symbol}:${expectedQuarter}`, () =>
+          fetchBalanceSheet(env, symbol, expectedQuarter),
+        );
+      }
     }
   }
 

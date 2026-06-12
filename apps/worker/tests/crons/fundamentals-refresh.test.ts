@@ -104,10 +104,12 @@ describe('runFundamentalsRefresh', () => {
     // Expected quarter = '2026-Q1'. Day 14 -> not in [1,10] -> no month-revenue branch.
     vi.setSystemTime(new Date('2026-05-14T06:00:00Z'));
     await seedWatchlist(['2330', '2454']);
-    // 2330 already has 2026-Q1 -> skipped.
+    // 2330 already has complete 2026-Q1 quarterly data -> skipped.
     await env.DB
-      .prepare('INSERT INTO fundamentals_quarterly (symbol, quarter, eps) VALUES (?, ?, ?)')
-      .bind('2330', '2026-Q1', 5.0)
+      .prepare(
+        'INSERT INTO fundamentals_quarterly (symbol, quarter, eps, net_income, equity) VALUES (?, ?, ?, ?, ?)',
+      )
+      .bind('2330', '2026-Q1', 5.0, 1000, 2000)
       .run();
     const spies = spyFetchers();
 
@@ -127,6 +129,30 @@ describe('runFundamentalsRefresh', () => {
       .first<{ fundamentals_fetch_count: number }>();
     // 2 valuation + 1 financials + 1 balance sheet = 4.
     expect(row?.fundamentals_fetch_count).toBe(4);
+  });
+
+  it('earnings window: fetches only the missing balance sheet when statement columns already exist', async () => {
+    vi.setSystemTime(new Date('2026-05-14T06:00:00Z'));
+    await seedWatchlist(['2330']);
+    await env.DB
+      .prepare(
+        'INSERT INTO fundamentals_quarterly (symbol, quarter, eps, net_income, equity) VALUES (?, ?, ?, ?, ?)',
+      )
+      .bind('2330', '2026-Q1', 5.0, 1000, null)
+      .run();
+    const spies = spyFetchers();
+
+    await runFundamentalsRefresh(env);
+
+    expect(spies.fetchFinancialStatements).not.toHaveBeenCalled();
+    expect(spies.fetchBalanceSheet).toHaveBeenCalledTimes(1);
+    expect(spies.fetchBalanceSheet).toHaveBeenCalledWith(env, '2330', '2026-Q1');
+
+    const row = await env.DB
+      .prepare('SELECT fundamentals_fetch_count FROM metrics_daily WHERE date = ?')
+      .bind('2026-05-14')
+      .first<{ fundamentals_fetch_count: number }>();
+    expect(row?.fundamentals_fetch_count).toBe(2);
   });
 
   it('accumulates fundamentals_fetch_count into an existing same-day metrics_daily row instead of overwriting', async () => {
