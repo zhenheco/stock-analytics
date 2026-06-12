@@ -1,0 +1,1 @@
+- [ ] admin.ts verifyAdminAuth 用 === 比對 bearer token，非 timing-safe；評估改 constant-time compare（2026-06-12 slice 3 review 發現，既有 code）
