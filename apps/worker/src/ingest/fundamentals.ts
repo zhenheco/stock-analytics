@@ -345,25 +345,31 @@ async function recomputeRoeTtm(db: D1Database, symbol: string): Promise<void> {
     .all<QuarterRow>();
   const sorted = rows.results
     .slice()
-    .sort((a, b) => quarterSortKey(b.quarter) - quarterSortKey(a.quarter));
+    .sort((a, b) => quarterSortKey(a.quarter) - quarterSortKey(b.quarter));
   if (sorted.length === 0) return;
 
-  const latest = sorted[0]!;
-  const last4 = sorted.slice(0, 4);
-  const netIncomes = last4
-    .map((r) => r.net_income)
-    .filter((v): v is number => v !== null && v !== undefined);
+  const updates: D1PreparedStatement[] = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    const current = sorted[i]!;
+    const last4 = sorted.slice(Math.max(0, i - 3), i + 1);
+    const netIncomes = last4
+      .map((r) => r.net_income)
+      .filter((v): v is number => v !== null && v !== undefined);
 
-  let roe: number | null = null;
-  if (netIncomes.length === 4 && latest.equity !== null && latest.equity !== 0) {
-    const sum = netIncomes.reduce((acc, v) => acc + v, 0);
-    roe = sum / latest.equity;
+    let roe: number | null = null;
+    if (last4.length === 4 && netIncomes.length === 4 && current.equity !== null && current.equity !== undefined && current.equity !== 0) {
+      const sum = netIncomes.reduce((acc, v) => acc + v, 0);
+      roe = sum / current.equity;
+    }
+
+    updates.push(
+      db
+        .prepare('UPDATE fundamentals_quarterly SET roe_ttm = ? WHERE symbol = ? AND quarter = ?')
+        .bind(roe, symbol, current.quarter),
+    );
   }
 
-  await db
-    .prepare('UPDATE fundamentals_quarterly SET roe_ttm = ? WHERE symbol = ? AND quarter = ?')
-    .bind(roe, symbol, latest.quarter)
-    .run();
+  await batchWrite(db, updates);
 }
 
 export async function fetchBalanceSheet(

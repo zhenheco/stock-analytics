@@ -465,6 +465,40 @@ describe('ingest/fundamentals', () => {
         .first<{ roe_ttm: number | null }>();
       expect(q?.roe_ttm).toBeNull();
     });
+
+    it('clears stale roe_ttm on older quarters when their own TTM inputs are incomplete', async () => {
+      await seedQuarter('2023-Q1', null, 3900);
+      await seedQuarter('2023-Q2', 100, 4000);
+      await seedQuarter('2023-Q3', 110, 4100);
+      await seedQuarter('2023-Q4', 120, 4200);
+      await seedQuarter('2024-Q1', 130, 5000);
+      await env.DB.prepare(
+        'UPDATE fundamentals_quarterly SET roe_ttm = ? WHERE symbol = ? AND quarter = ?',
+      )
+        .bind(0.99, '2330', '2023-Q3')
+        .run();
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([{ stock_id: '2330', date: '2024-03-31', type: 'IncomeAfterTaxes', value: 130, origin_name: 'x' }]),
+        ),
+      );
+      await fetchFinancialStatements(env, '2330', '2024-Q1');
+
+      const stale = await env.DB.prepare(
+        'SELECT roe_ttm FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2023-Q3')
+        .first<{ roe_ttm: number | null }>();
+      const latest = await env.DB.prepare(
+        'SELECT roe_ttm FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2024-Q1')
+        .first<{ roe_ttm: number | null }>();
+      expect(stale?.roe_ttm).toBeNull();
+      expect(latest?.roe_ttm).toBeCloseTo(0.092, 6);
+    });
   });
 
   describe('job startup failure', () => {
