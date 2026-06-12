@@ -449,4 +449,33 @@ describe('ingest/fundamentals', () => {
       });
     });
   });
+
+  describe('failure job finalization', () => {
+    it.each([
+      ['fetchValuation', () => fetchValuation(env, '2330', '2024-01-01')],
+      ['fetchMonthRevenue', () => fetchMonthRevenue(env, '2330', '2024-01')],
+      ['fetchFinancialStatements', () => fetchFinancialStatements(env, '2330', '2024-Q1')],
+      ['fetchBalanceSheet', () => fetchBalanceSheet(env, '2330', '2024-Q1')],
+    ])('%s still returns the original failure result when finishJob rejects', async (_name, run) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 402, msg: 'limit', data: [] }))),
+      );
+
+      const originalPrepare = env.DB.prepare.bind(env.DB);
+      vi.spyOn(env.DB, 'prepare').mockImplementation((query: string) => {
+        if (query.includes('UPDATE ingest_jobs SET')) {
+          throw new Error('finish failed');
+        }
+        return originalPrepare(query);
+      });
+
+      await expect(run()).resolves.toMatchObject({
+        ok: false,
+        symbol: '2330',
+        rowsWritten: 0,
+        error: expect.stringContaining('FinMind API error'),
+      });
+    });
+  });
 });

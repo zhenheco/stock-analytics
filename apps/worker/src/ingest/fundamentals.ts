@@ -52,6 +52,19 @@ async function batchWrite(db: D1Database, stmts: D1PreparedStatement[]): Promise
   }
 }
 
+async function finishFailedJobBestEffort(
+  db: D1Database,
+  jobId: number | null,
+  message: string,
+): Promise<void> {
+  if (jobId === null) return;
+  try {
+    await finishJob(db, jobId, 'failed', 0, message);
+  } catch {
+    // Preserve the public fetcher contract: failure results should not throw.
+  }
+}
+
 interface FinMindPerRecord {
   stock_id: string;
   date: string;
@@ -95,7 +108,7 @@ export async function fetchValuation(
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
     const message = (err as Error).message;
-    if (jobId !== null) await finishJob(db, jobId, 'failed', 0, message);
+    await finishFailedJobBestEffort(db, jobId, message);
     return { ok: false, symbol, rowsWritten: 0, error: message };
   }
 }
@@ -190,7 +203,7 @@ export async function fetchMonthRevenue(
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
     const message = (err as Error).message;
-    if (jobId !== null) await finishJob(db, jobId, 'failed', 0, message);
+    await finishFailedJobBestEffort(db, jobId, message);
     return { ok: false, symbol, rowsWritten: 0, error: message };
   }
 }
@@ -290,7 +303,7 @@ export async function fetchFinancialStatements(
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
     const message = (err as Error).message;
-    if (jobId !== null) await finishJob(db, jobId, 'failed', 0, message);
+    await finishFailedJobBestEffort(db, jobId, message);
     return { ok: false, symbol, rowsWritten: 0, error: message };
   }
 }
@@ -374,7 +387,7 @@ export async function fetchBalanceSheet(
     return { ok: true, symbol, rowsWritten: stmts.length, error: null };
   } catch (err) {
     const message = (err as Error).message;
-    if (jobId !== null) await finishJob(db, jobId, 'failed', 0, message);
+    await finishFailedJobBestEffort(db, jobId, message);
     return { ok: false, symbol, rowsWritten: 0, error: message };
   }
 }
