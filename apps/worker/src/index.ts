@@ -10,6 +10,7 @@ import { runWeightReview } from './review/engine';
 import { runRefreshUniverse } from './crons/refresh-universe';
 import { expirePendingCandidates } from './crons/expire-pending';
 import { runStopLossTakeProfit } from './crons/stop-loss-take-profit';
+import { runFundamentalsRefresh } from './crons/fundamentals-refresh';
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -86,6 +87,11 @@ export default {
     // 06:45 UTC = 14:45 TPE — paper stop-loss / take-profit daily-close check
     if (event.cron === '45 6 * * 1-5') {
       ctx.waitUntil(runStopLossTakeProfit(env));
+    }
+
+    // 05:50 UTC = 13:50 TPE — watchlist fundamentals refresh
+    if (event.cron === '50 5 * * 1-5') {
+      ctx.waitUntil(runFundamentalsRefresh(env));
     }
 
     // 12:00 UTC Sunday = 20:00 TPE — weight review
