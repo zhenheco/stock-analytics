@@ -73,6 +73,13 @@ function clampBatchSize(value: number | undefined): number {
   return Math.min(Math.floor(value), MAX_BATCH_SIZE);
 }
 
+function assertFetchSucceeded(result: unknown): void {
+  if (result && typeof result === 'object' && 'ok' in result && result.ok === false) {
+    const error = 'error' in result && typeof result.error === 'string' ? result.error : 'fetch failed';
+    throw new Error(error);
+  }
+}
+
 export async function handleAdminBackfillFundamentals(
   request: Request,
   env: Env,
@@ -111,10 +118,10 @@ export async function handleAdminBackfillFundamentals(
 
   for (const symbol of batch) {
     try {
-      await fetchValuation(env, symbol, valuationStart);
-      await fetchMonthRevenue(env, symbol, monthStart);
-      await fetchFinancialStatements(env, symbol, quarterStart);
-      await fetchBalanceSheet(env, symbol, quarterStart);
+      assertFetchSucceeded(await fetchValuation(env, symbol, valuationStart));
+      assertFetchSucceeded(await fetchMonthRevenue(env, symbol, monthStart));
+      assertFetchSucceeded(await fetchFinancialStatements(env, symbol, quarterStart));
+      assertFetchSucceeded(await fetchBalanceSheet(env, symbol, quarterStart));
       processed.push(symbol);
     } catch (err) {
       errors.push({ symbol, error: (err as Error).message });

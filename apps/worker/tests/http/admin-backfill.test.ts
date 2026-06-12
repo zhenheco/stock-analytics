@@ -5,10 +5,10 @@ import { applyAllMigrations } from '../apply-migrations';
 // Mock the slice-2 fetchers. Tests assert orchestration (auth, cursor,
 // error isolation), NOT FinMind parsing; slice 2 covers parsing.
 const fetchers = vi.hoisted(() => ({
-  fetchValuation: vi.fn(async () => {}),
-  fetchMonthRevenue: vi.fn(async () => {}),
-  fetchFinancialStatements: vi.fn(async () => {}),
-  fetchBalanceSheet: vi.fn(async () => {}),
+  fetchValuation: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => undefined),
+  fetchMonthRevenue: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => undefined),
+  fetchFinancialStatements: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => undefined),
+  fetchBalanceSheet: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => undefined),
 }));
 
 vi.mock('../../src/ingest/fundamentals', () => ({
@@ -162,5 +162,67 @@ describe('handleAdminBackfillFundamentals - cursor pagination', () => {
     const body = await res.json<{ processed: string[]; next_cursor: string | null }>();
     expect(body.processed).toEqual([]);
     expect(body.next_cursor).toBeNull();
+  });
+});
+
+describe('handleAdminBackfillFundamentals - error isolation', () => {
+  it('per-symbol failure goes to errors[] and does not abort batch', async () => {
+    await seedWatchlist(3);
+
+    fetchers.fetchFinancialStatements.mockImplementation(async (_env: unknown, symbol: unknown) => {
+      if (symbol === 'SYM002') throw new Error('FinMind 429');
+    });
+
+    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    expect(res.status).toBe(200);
+    const body = await res.json<{
+      processed: string[];
+      next_cursor: string | null;
+      errors: { symbol: string; error: string }[];
+    }>();
+
+    expect(body.processed).toEqual(['SYM001', 'SYM003']);
+    expect(body.errors).toEqual([{ symbol: 'SYM002', error: 'FinMind 429' }]);
+    expect(body.next_cursor).toBeNull();
+
+    expect(fetchers.fetchValuation).toHaveBeenCalledWith(env, 'SYM003', expect.any(String));
+  });
+
+  it('failed symbol is excluded from processed but batch advances cursor normally', async () => {
+    await seedWatchlist(25);
+    fetchers.fetchValuation.mockImplementation(async (_env: unknown, symbol: unknown) => {
+      if (symbol === 'SYM001') throw new Error('boom');
+    });
+
+    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const body = await res.json<{
+      processed: string[];
+      next_cursor: string | null;
+      errors: { symbol: string; error: string }[];
+    }>();
+
+    expect(body.processed).not.toContain('SYM001');
+    expect(body.processed).toHaveLength(19);
+    expect(body.errors).toEqual([{ symbol: 'SYM001', error: 'boom' }]);
+    expect(body.next_cursor).toBe('SYM020');
+  });
+
+  it('fetcher result ok=false is treated as a per-symbol failure', async () => {
+    await seedWatchlist(3);
+    fetchers.fetchValuation.mockImplementation(async (_env: unknown, symbol: unknown) => {
+      if (symbol === 'SYM002') {
+        return { ok: false, symbol: 'SYM002', rowsWritten: 0, error: 'FinMind API error' };
+      }
+      return { ok: true, symbol, rowsWritten: 1, error: null };
+    });
+
+    const res = await handleAdminBackfillFundamentals(req({ batch_size: 20 }), env);
+    const body = await res.json<{
+      processed: string[];
+      errors: { symbol: string; error: string }[];
+    }>();
+
+    expect(body.processed).toEqual(['SYM001', 'SYM003']);
+    expect(body.errors).toEqual([{ symbol: 'SYM002', error: 'FinMind API error' }]);
   });
 });
