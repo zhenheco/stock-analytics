@@ -1,3 +1,32 @@
+import type { Env } from '../env';
+import { verifyAdminAuth } from './admin';
+import {
+  fetchValuation,
+  fetchMonthRevenue,
+  fetchFinancialStatements,
+  fetchBalanceSheet,
+} from '../ingest/fundamentals';
+
+const JSON_HEADERS = { 'content-type': 'application/json' };
+const DEFAULT_BATCH_SIZE = 20;
+const MAX_BATCH_SIZE = 100;
+
+interface BackfillRequestBody {
+  batch_size?: number;
+  cursor?: string;
+}
+
+interface BackfillError {
+  symbol: string;
+  error: string;
+}
+
+interface BackfillResult {
+  processed: string[];
+  next_cursor: string | null;
+  errors: BackfillError[];
+}
+
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
 }
@@ -25,4 +54,78 @@ export function eightQuartersAgoQuarter(now: Date): string {
   const y = Math.floor(target / 4);
   const q = (target % 4) + 1;
   return `${y}-Q${q}`;
+}
+
+async function parseBody(request: Request): Promise<BackfillRequestBody> {
+  try {
+    const raw = (await request.json()) as unknown;
+    if (raw && typeof raw === 'object') return raw as BackfillRequestBody;
+  } catch {
+    // Empty or malformed body falls back to defaults.
+  }
+  return {};
+}
+
+function clampBatchSize(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return DEFAULT_BATCH_SIZE;
+  }
+  return Math.min(Math.floor(value), MAX_BATCH_SIZE);
+}
+
+export async function handleAdminBackfillFundamentals(
+  request: Request,
+  env: Env,
+  now: Date = new Date(),
+): Promise<Response> {
+  if (!verifyAdminAuth(request, env.ADMIN_BEARER_TOKEN)) {
+    return new Response(JSON.stringify({ ok: false, error: 'unauthorized' }), {
+      status: 401,
+      headers: JSON_HEADERS,
+    });
+  }
+
+  const body = await parseBody(request);
+  const batchSize = clampBatchSize(body.batch_size);
+  const cursor = typeof body.cursor === 'string' && body.cursor.length > 0 ? body.cursor : null;
+
+  const rows = await env.DB.prepare(
+    `SELECT symbol FROM watchlist
+     WHERE (?1 IS NULL OR symbol > ?1)
+     ORDER BY symbol ASC
+     LIMIT ?2`,
+  )
+    .bind(cursor, batchSize + 1)
+    .all<{ symbol: string }>();
+
+  const allSymbols = rows.results.map((r) => r.symbol);
+  const hasMore = allSymbols.length > batchSize;
+  const batch = allSymbols.slice(0, batchSize);
+
+  const valuationStart = threeYearsAgoDate(now);
+  const monthStart = twentyFourMonthsAgoMonth(now);
+  const quarterStart = eightQuartersAgoQuarter(now);
+
+  const processed: string[] = [];
+  const errors: BackfillError[] = [];
+
+  for (const symbol of batch) {
+    try {
+      await fetchValuation(env, symbol, valuationStart);
+      await fetchMonthRevenue(env, symbol, monthStart);
+      await fetchFinancialStatements(env, symbol, quarterStart);
+      await fetchBalanceSheet(env, symbol, quarterStart);
+      processed.push(symbol);
+    } catch (err) {
+      errors.push({ symbol, error: (err as Error).message });
+    }
+  }
+
+  const result: BackfillResult = {
+    processed,
+    next_cursor: hasMore && batch.length > 0 ? batch[batch.length - 1] : null,
+    errors,
+  };
+
+  return new Response(JSON.stringify(result), { status: 200, headers: JSON_HEADERS });
 }
