@@ -285,8 +285,43 @@ export async function fetchFinancialStatements(
   }
 }
 
-async function recomputeRoeTtm(_db: D1Database, _symbol: string): Promise<void> {
-  // Implemented in Task 5.
+interface QuarterRow {
+  quarter: string;
+  net_income: number | null;
+  equity: number | null;
+}
+
+function quarterSortKey(quarter: string): number {
+  const [y, q] = quarter.split('-Q').map(Number);
+  return y * 10 + q;
+}
+
+async function recomputeRoeTtm(db: D1Database, symbol: string): Promise<void> {
+  const rows = await db
+    .prepare('SELECT quarter, net_income, equity FROM fundamentals_quarterly WHERE symbol = ?')
+    .bind(symbol)
+    .all<QuarterRow>();
+  const sorted = rows.results
+    .slice()
+    .sort((a, b) => quarterSortKey(b.quarter) - quarterSortKey(a.quarter));
+  if (sorted.length === 0) return;
+
+  const latest = sorted[0]!;
+  const last4 = sorted.slice(0, 4);
+  const netIncomes = last4
+    .map((r) => r.net_income)
+    .filter((v): v is number => v !== null && v !== undefined);
+
+  let roe: number | null = null;
+  if (netIncomes.length === 4 && latest.equity !== null && latest.equity !== 0) {
+    const sum = netIncomes.reduce((acc, v) => acc + v, 0);
+    roe = sum / latest.equity;
+  }
+
+  await db
+    .prepare('UPDATE fundamentals_quarterly SET roe_ttm = ? WHERE symbol = ? AND quarter = ?')
+    .bind(roe, symbol, latest.quarter)
+    .run();
 }
 
 export async function fetchBalanceSheet(

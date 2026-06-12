@@ -328,4 +328,105 @@ describe('ingest/fundamentals', () => {
       expect(job?.status).toBe('failed');
     });
   });
+
+  describe('roe_ttm computation', () => {
+    async function seedQuarter(
+      quarter: string,
+      netIncome: number | null,
+      equity: number | null,
+    ) {
+      await env.DB.prepare(
+        'INSERT INTO fundamentals_quarterly (symbol, quarter, net_income, equity, fetched_at) VALUES (?,?,?,?,?) ' +
+          'ON CONFLICT(symbol,quarter) DO UPDATE SET net_income=excluded.net_income, equity=excluded.equity',
+      )
+        .bind('2330', quarter, netIncome, equity, new Date().toISOString())
+        .run();
+    }
+
+    it('computes roe_ttm = sum(last 4 quarters net_income) / latest equity on FS fetch', async () => {
+      await seedQuarter('2023-Q2', 100, 4000);
+      await seedQuarter('2023-Q3', 110, 4100);
+      await seedQuarter('2023-Q4', 120, 4200);
+      await seedQuarter('2024-Q1', null, 5000);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([
+            { stock_id: '2330', date: '2024-03-31', type: 'IncomeAfterTaxes', value: 130, origin_name: 'x' },
+            { stock_id: '2330', date: '2024-03-31', type: 'EPS', value: 5.0, origin_name: 'x' },
+          ]),
+        ),
+      );
+
+      await fetchFinancialStatements(env, '2330', '2024-Q1');
+
+      const q = await env.DB.prepare(
+        'SELECT roe_ttm FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2024-Q1')
+        .first<{ roe_ttm: number }>();
+      expect(q?.roe_ttm).toBeCloseTo(0.092, 6);
+    });
+
+    it('computes roe_ttm on balance-sheet fetch too (equity is the completing input)', async () => {
+      await seedQuarter('2023-Q2', 100, 4000);
+      await seedQuarter('2023-Q3', 110, 4100);
+      await seedQuarter('2023-Q4', 120, 4200);
+      await seedQuarter('2024-Q1', 130, null);
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([{ stock_id: '2330', date: '2024-03-31', type: 'Equity', value: 5000, origin_name: 'x' }]),
+        ),
+      );
+
+      await fetchBalanceSheet(env, '2330', '2024-Q1');
+
+      const q = await env.DB.prepare(
+        'SELECT roe_ttm FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2024-Q1')
+        .first<{ roe_ttm: number }>();
+      expect(q?.roe_ttm).toBeCloseTo(0.092, 6);
+    });
+
+    it('roe_ttm NULL when fewer than 4 quarters of net_income', async () => {
+      await seedQuarter('2023-Q4', 120, 4200);
+      await seedQuarter('2024-Q1', null, 5000);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([{ stock_id: '2330', date: '2024-03-31', type: 'IncomeAfterTaxes', value: 130, origin_name: 'x' }]),
+        ),
+      );
+      await fetchFinancialStatements(env, '2330', '2024-Q1');
+      const q = await env.DB.prepare(
+        'SELECT roe_ttm FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2024-Q1')
+        .first<{ roe_ttm: number | null }>();
+      expect(q?.roe_ttm).toBeNull();
+    });
+
+    it('roe_ttm NULL when latest equity is null or 0', async () => {
+      await seedQuarter('2023-Q2', 100, 4000);
+      await seedQuarter('2023-Q3', 110, 4100);
+      await seedQuarter('2023-Q4', 120, 4200);
+      await seedQuarter('2024-Q1', null, 0);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          finmindResponse([{ stock_id: '2330', date: '2024-03-31', type: 'IncomeAfterTaxes', value: 130, origin_name: 'x' }]),
+        ),
+      );
+      await fetchFinancialStatements(env, '2330', '2024-Q1');
+      const q = await env.DB.prepare(
+        'SELECT roe_ttm FROM fundamentals_quarterly WHERE symbol = ? AND quarter = ?',
+      )
+        .bind('2330', '2024-Q1')
+        .first<{ roe_ttm: number | null }>();
+      expect(q?.roe_ttm).toBeNull();
+    });
+  });
 });
