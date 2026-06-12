@@ -168,4 +168,26 @@ describe('runFundamentalsRefresh', () => {
     // 1 success counted, 1 failure not counted.
     expect(row?.fundamentals_fetch_count).toBe(1);
   });
+
+  it('a fetcher that resolves an error result does not abort the run and is not counted', async () => {
+    vi.setSystemTime(new Date('2026-06-25T06:00:00Z'));
+    await seedWatchlist(['2330']);
+    const spies = spyFetchers();
+    spies.fetchValuation.mockReset();
+    spies.fetchValuation.mockResolvedValueOnce({
+      ok: false,
+      symbol: '2330',
+      rowsWritten: 0,
+      error: 'finmind down',
+    } as never);
+
+    await expect(runFundamentalsRefresh(env)).resolves.toBeUndefined();
+
+    expect(spies.fetchValuation).toHaveBeenCalledTimes(1);
+    const row = await env.DB
+      .prepare('SELECT fundamentals_fetch_count FROM metrics_daily WHERE date = ?')
+      .bind('2026-06-25')
+      .first<{ fundamentals_fetch_count: number }>();
+    expect(row?.fundamentals_fetch_count).toBe(0);
+  });
 });

@@ -87,7 +87,16 @@ async function accumulateFetchCount(env: Env, date: string, count: number): Prom
 
 async function countedFetch(label: string, fn: () => Promise<unknown>): Promise<number> {
   try {
-    await fn();
+    const result = await fn();
+    if (
+      result &&
+      typeof result === 'object' &&
+      'ok' in result &&
+      result.ok === false
+    ) {
+      console.error(`[fundamentals-refresh] ${label} failed:`, result);
+      return 0;
+    }
     return 1;
   } catch (err) {
     console.error(`[fundamentals-refresh] ${label} failed:`, err);
