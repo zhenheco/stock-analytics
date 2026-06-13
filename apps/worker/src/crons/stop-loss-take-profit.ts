@@ -197,11 +197,33 @@ async function loadEligibleSymbols(db: D1Database): Promise<EligibleSymbolRow[]>
   return rows.results;
 }
 
-async function evaluateInvalidationRules(
-  _db: D1Database,
-  _symbol: string,
-): Promise<RuleHit[]> {
-  return [];
+async function checkRevenueRule(db: D1Database, symbol: string): Promise<RuleHit | null> {
+  const rows = await db
+    .prepare(
+      `SELECT month, revenue_yoy FROM fundamentals_monthly
+        WHERE symbol = ? AND revenue_yoy IS NOT NULL
+        ORDER BY month DESC LIMIT 2`,
+    )
+    .bind(symbol)
+    .all<{ month: string; revenue_yoy: number }>();
+  if (rows.results.length < 2) return null;
+
+  const [m0, m1] = rows.results;
+  if (m0!.revenue_yoy < 0 && m1!.revenue_yoy < 0) {
+    return {
+      rule: 'revenue',
+      detail: `月營收 YoY 連 2 月轉負（${m1!.month}: ${(m1!.revenue_yoy * 100).toFixed(1)}%, ${m0!.month}: ${(m0!.revenue_yoy * 100).toFixed(1)}%）`,
+    };
+  }
+
+  return null;
+}
+
+async function evaluateInvalidationRules(db: D1Database, symbol: string): Promise<RuleHit[]> {
+  const hits: RuleHit[] = [];
+  const revenue = await checkRevenueRule(db, symbol);
+  if (revenue) hits.push(revenue);
+  return hits;
 }
 
 async function filterUndedupedHits(
@@ -213,19 +235,69 @@ async function filterUndedupedHits(
 }
 
 async function sendInvalidationAlert(
-  _env: Env,
-  _row: EligibleSymbolRow,
-  _hits: RuleHit[],
+  env: Env,
+  row: EligibleSymbolRow,
+  hits: RuleHit[],
 ): Promise<void> {
-  // Implemented with the first invalidation rule.
+  const thesisRow = await env.DB
+    .prepare(
+      `SELECT thesis FROM recommendations
+        WHERE symbol = ? ORDER BY id DESC LIMIT 1`,
+    )
+    .bind(row.symbol)
+    .first<{ thesis: string | null }>();
+  const ruleLabel: Record<InvalidationRule, string> = {
+    revenue: '月營收',
+    gross_margin: '毛利率',
+    valuation: '估值',
+  };
+  const fields = hits.map((hit) => ({
+    name: `失效規則 · ${ruleLabel[hit.rule]}`,
+    value: hit.detail,
+    inline: false,
+  }));
+  fields.push({
+    name: '原投資論點',
+    value: thesisRow?.thesis ?? '（無紀錄）',
+    inline: false,
+  });
+
+  const response = await fetch(env.DISCORD_WEBHOOK_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      embeds: [
+        {
+          title: '⚠️ 持倉論點失效警示',
+          description: `${row.symbol} ${row.name ?? ''}`.trim(),
+          color: 0xf1c40f,
+          fields,
+          footer: { text: DISCORD_REPLY_DISCLAIMER },
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`position-review webhook failed: ${response.status}`);
+  }
 }
 
 async function recordInvalidationDecisions(
-  _db: D1Database,
-  _symbol: string,
-  _hits: RuleHit[],
+  db: D1Database,
+  symbol: string,
+  hits: RuleHit[],
 ): Promise<void> {
-  // Implemented with the first invalidation rule.
+  const statements = hits.map((hit) =>
+    db
+      .prepare(
+        `INSERT INTO decision_log (symbol, action, reason_code, reason_text, actor)
+         VALUES (?, 'invalidation_alert', ?, ?, 'cron')`,
+      )
+      .bind(symbol, `invalidation:${hit.rule}`, hit.detail),
+  );
+  await db.batch(statements);
 }
 
 export async function runPositionReview(env: Env): Promise<PositionReviewResult> {

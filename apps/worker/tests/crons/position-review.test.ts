@@ -55,6 +55,31 @@ async function addUniverse(symbol: string, name: string) {
     .run();
 }
 
+async function seedHeldPosition(symbol: string, name: string) {
+  await addUniverse(symbol, name);
+  await env.DB
+    .prepare(`INSERT INTO price_daily (symbol, date, close) VALUES (?, ?, ?)`)
+    .bind(symbol, '2026-05-01', 100)
+    .run();
+  await executePaperBuy(env, {
+    userId: 'owner',
+    symbol,
+    qty: 100,
+    price: 100,
+    source: 'slash',
+  });
+}
+
+async function seedThesis(symbol: string, thesis: string) {
+  await env.DB
+    .prepare(
+      `INSERT INTO recommendations (symbol, session, action, star_rating, thesis)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .bind(symbol, 'pre_market', 'buy', 4, thesis)
+    .run();
+}
+
 describe('runPositionReview - hard SL/TP behavior unchanged', () => {
   beforeEach(async () => {
     await applyAllMigrations(env.DB);
@@ -131,6 +156,93 @@ describe('runPositionReview - hard SL/TP behavior unchanged', () => {
       .bind('sell')
       .first<{ count: number }>();
     expect(sellCount?.count).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('runPositionReview - Rule A revenue YoY negative 2 consecutive months', () => {
+  beforeEach(async () => {
+    await applyAllMigrations(env.DB);
+    vi.restoreAllMocks();
+    await resetTables();
+    (env as unknown as { DISCORD_WEBHOOK_URL: string }).DISCORD_WEBHOOK_URL = WEBHOOK;
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('alerts when the latest 2 months both have negative revenue YoY', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await seedThesis('2330', '先進製程領先');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-03', 0.05),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-04', -0.02),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-05', -0.1),
+    ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.triggered).toBe(0);
+    expect(result.alerted).toBe(1);
+    const card = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      embeds: Array<{
+        title: string;
+        description: string;
+        fields: Array<{ name: string; value: string }>;
+      }>;
+    };
+    expect(card.embeds[0]!.title).toContain('論點失效');
+    expect(card.embeds[0]!.description).toContain('2330');
+    const revField = card.embeds[0]!.fields.find((field) => field.name.includes('月營收'));
+    expect(revField).toBeDefined();
+    expect(card.embeds[0]!.fields.some((field) => field.value.includes('先進製程領先'))).toBe(true);
+    const log = await env.DB
+      .prepare(`SELECT action, reason_code FROM decision_log WHERE symbol = ?`)
+      .bind('2330')
+      .first<{ action: string; reason_code: string }>();
+    expect(log).toEqual({ action: 'invalidation_alert', reason_code: 'invalidation:revenue' });
+    const sellCount = await env.DB
+      .prepare(`SELECT COUNT(*) AS c FROM paper_transactions WHERE side = ?`)
+      .bind('sell')
+      .first<{ c: number }>();
+    expect(sellCount?.c).toBe(0);
+  });
+
+  it('does not alert when only the latest month is negative', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-04', 0.03),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-05', -0.1),
+    ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('skips the rule when fewer than 2 months of data exist', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await env.DB
+      .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+      .bind('2330', '2026-05', -0.2)
+      .run();
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
