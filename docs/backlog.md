@@ -1,2 +1,4 @@
 - [ ] admin.ts verifyAdminAuth 用 === 比對 bearer token，非 timing-safe；評估改 constant-time compare（2026-06-12 slice 3 review 發現，既有 code）
 - [ ] fundamental-screen metrics_daily screen counts 語意：累計 top150 篩選池，多次 run 不同池會累加歧義（2026-06-13 slice 5 review yellow，非阻斷）
+- [ ] slice6: 'reduce' action 無 publisher 測試覆蓋（2026-06-13 review yellow）
+- [ ] slice6: prompt_versions params response_format 存 'json_object' 字串 vs 實際 {type:'json_object'} 物件，registry 純資訊但格式不一致（2026-06-13 review）
