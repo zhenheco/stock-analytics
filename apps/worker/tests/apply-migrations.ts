@@ -12,6 +12,7 @@ import ecmSourceIndex from '../migrations/0008_ecm_source_index.sql?raw';
 import interactiveExtensions from '../migrations/0009_v15_interactive_extensions.sql?raw';
 import usageLoopObservability from '../migrations/0010_v16_usage_loop_observability.sql?raw';
 import fundamentalsSchema from '../migrations/0011_v2_fundamentals_schema.sql?raw';
+import decisionLogInvalidation from '../migrations/0012_v2_decision_log_invalidation_alert.sql?raw';
 import { splitSqlStatements } from '../src/lib/split-sql';
 
 const orderedMigrations = [
@@ -26,6 +27,7 @@ const orderedMigrations = [
   interactiveExtensions,
   usageLoopObservability,
   fundamentalsSchema,
+  decisionLogInvalidation,
 ];
 
 let appliedMigrations: Promise<void> | null = null;
