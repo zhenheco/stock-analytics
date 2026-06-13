@@ -157,3 +157,93 @@ export async function runStopLossTakeProfit(
 
   return { triggered };
 }
+
+export interface PositionReviewResult {
+  triggered: number;
+  alerted: number;
+}
+
+interface EligibleSymbolRow {
+  symbol: string;
+  name: string | null;
+}
+
+type InvalidationRule = 'revenue' | 'gross_margin' | 'valuation';
+
+interface RuleHit {
+  rule: InvalidationRule;
+  detail: string;
+}
+
+async function loadEligibleSymbols(db: D1Database): Promise<EligibleSymbolRow[]> {
+  const rows = await db
+    .prepare(
+      `SELECT s.symbol AS symbol, u.name AS name
+         FROM (
+           SELECT DISTINCT symbol FROM paper_positions WHERE qty > 0
+           UNION
+           SELECT w.symbol
+             FROM watchlist w
+            WHERE (
+              SELECT r.action FROM recommendations r
+               WHERE r.symbol = w.symbol
+               ORDER BY r.id DESC LIMIT 1
+            ) = 'buy'
+         ) s
+         LEFT JOIN universe u ON u.symbol = s.symbol
+        ORDER BY s.symbol`,
+    )
+    .all<EligibleSymbolRow>();
+  return rows.results;
+}
+
+async function evaluateInvalidationRules(
+  _db: D1Database,
+  _symbol: string,
+): Promise<RuleHit[]> {
+  return [];
+}
+
+async function filterUndedupedHits(
+  _db: D1Database,
+  _symbol: string,
+  hits: RuleHit[],
+): Promise<RuleHit[]> {
+  return hits;
+}
+
+async function sendInvalidationAlert(
+  _env: Env,
+  _row: EligibleSymbolRow,
+  _hits: RuleHit[],
+): Promise<void> {
+  // Implemented with the first invalidation rule.
+}
+
+async function recordInvalidationDecisions(
+  _db: D1Database,
+  _symbol: string,
+  _hits: RuleHit[],
+): Promise<void> {
+  // Implemented with the first invalidation rule.
+}
+
+export async function runPositionReview(env: Env): Promise<PositionReviewResult> {
+  const slTp = await runStopLossTakeProfit(env);
+
+  let alerted = 0;
+  const symbols = await loadEligibleSymbols(env.DB);
+  for (const row of symbols) {
+    const hits = await evaluateInvalidationRules(env.DB, row.symbol);
+    if (hits.length === 0) continue;
+
+    const fresh = await filterUndedupedHits(env.DB, row.symbol, hits);
+    if (fresh.length === 0) continue;
+
+    await sendInvalidationAlert(env, row, fresh);
+    await recordInvalidationDecisions(env.DB, row.symbol, fresh);
+    alerted += 1;
+  }
+
+  return { triggered: slTp.triggered, alerted };
+}
