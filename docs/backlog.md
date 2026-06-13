@@ -1,1 +1,2 @@
 - [ ] admin.ts verifyAdminAuth 用 === 比對 bearer token，非 timing-safe；評估改 constant-time compare（2026-06-12 slice 3 review 發現，既有 code）
+- [ ] fundamental-screen metrics_daily screen counts 語意：累計 top150 篩選池，多次 run 不同池會累加歧義（2026-06-13 slice 5 review yellow，非阻斷）
