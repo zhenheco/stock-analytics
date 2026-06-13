@@ -70,6 +70,7 @@ interface FinMindPerRecord {
   date: string;
   PER: number;
   PBR: number;
+  // FinMind dividend_yield is percentage points (0-100), not a fraction.
   dividend_yield: number;
 }
 

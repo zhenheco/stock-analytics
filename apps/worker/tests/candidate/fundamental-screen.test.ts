@@ -136,6 +136,23 @@ describe('screenCandidates', () => {
     expect(res[0]!.note).toContain('通過');
   });
 
+  it('compares FinMind dividend_yield percentage-point values on the same scale', async () => {
+    await seedUniverse('2308', '電子零組件');
+    await seedQuarter('2308', '2024-Q1', 0.45, 0.2);
+    await seedQuarter('2308', '2023-Q4', 0.43, 0.2);
+    await seedQuarter('2308', '2023-Q3', 0.41, 0.2);
+    await seedMonth('2308', '2024-01', 0.1);
+    await seedMonth('2308', '2024-02', 0.2);
+    await seedMonth('2308', '2024-03', 0.3);
+    await seedValuation('2308', monthsAgo(24), 30, 1.9);
+    await seedValuation('2308', monthsAgo(12), 30, 2.0);
+    await seedValuation('2308', TODAY, 30, 2.1);
+
+    const [r] = await screenCandidates(env, ['2308'], POLICY);
+
+    expect(r).toMatchObject({ symbol: '2308', pass: true, nodata: false });
+  });
+
   it('loadScreenPolicy reads KV with slice-1 defaults', async () => {
     // No KV rows seeded -> all fall back to defaults.
     const p = await loadScreenPolicy(env.DB);
@@ -204,6 +221,24 @@ describe('screenCandidates', () => {
       const [r] = await screenCandidates(env, ['2603'], POLICY);
       expect(r).toMatchObject({ pass: false, nodata: false });
       expect(r!.note).toContain('YoY');
+      expect(r!.note).toContain('-0.20<=0');
+    });
+
+    it('fails when 3-month-avg revenue YoY equals the minimum because comparison is strict', async () => {
+      await seedUniverse('1216', '食品');
+      await seedQuarter('1216', '2024-Q1', 0.45, 0.2);
+      await seedQuarter('1216', '2023-Q4', 0.42, 0.2);
+      await seedQuarter('1216', '2023-Q3', 0.4, 0.2);
+      await seedMonth('1216', '2024-01', 0.0);
+      await seedMonth('1216', '2024-02', 0.0);
+      await seedMonth('1216', '2024-03', 0.0);
+      await seedValuation('1216', TODAY, 10, 6.0);
+      await seedValuation('1216', monthsAgo(12), 10, 2.0);
+
+      const [r] = await screenCandidates(env, ['1216'], POLICY);
+
+      expect(r).toMatchObject({ pass: false, nodata: false });
+      expect(r!.note).toContain('近3月YoY均 0.00<=0');
     });
   });
 
@@ -228,6 +263,22 @@ describe('screenCandidates', () => {
       expect(r).toMatchObject({ pass: false, nodata: true });
       expect(r!.note).toContain('資料不足');
       expect(r!.note).toContain('月營收');
+    });
+
+    it('fail-closed as nodata when revenue YoY has exactly 2 months', async () => {
+      await seedUniverse('7777', '觀光');
+      await seedQuarter('7777', '2024-Q1', 0.4, 0.2);
+      await seedQuarter('7777', '2023-Q4', 0.38, 0.2);
+      await seedQuarter('7777', '2023-Q3', 0.36, 0.2);
+      await seedMonth('7777', '2024-02', 0.4);
+      await seedMonth('7777', '2024-03', 0.5);
+      await seedValuation('7777', TODAY, 10, 6.0);
+      await seedValuation('7777', monthsAgo(12), 10, 2.0);
+
+      const [r] = await screenCandidates(env, ['7777'], POLICY);
+
+      expect(r).toMatchObject({ pass: false, nodata: true });
+      expect(r!.note).toContain('月營收 YoY 不足 3 月');
     });
 
     it('financial-sector symbol skips the gross-margin condition and can pass', async () => {
@@ -323,6 +374,26 @@ describe('screenCandidates', () => {
 
       const [r] = await screenCandidates(env, ['6505'], POLICY);
       expect(r).toMatchObject({ pass: false, nodata: false });
+      expect(r!.note).toContain('估值未過');
+    });
+
+    it('fails valuation when current PER is exactly at the percentile boundary', async () => {
+      await seedUniverse('9910', '橡膠');
+      await seedQuarter('9910', '2024-Q1', 0.45, 0.2);
+      await seedQuarter('9910', '2023-Q4', 0.43, 0.2);
+      await seedQuarter('9910', '2023-Q3', 0.41, 0.2);
+      await seedMonth('9910', '2024-01', 0.1);
+      await seedMonth('9910', '2024-02', 0.2);
+      await seedMonth('9910', '2024-03', 0.3);
+      const below = Array.from({ length: 180 }, (_, i) => 10 + i);
+      const atOrAbove = Array.from({ length: 119 }, () => 200);
+      await seedPerSeries('9910', [...below, ...atOrAbove], TODAY);
+      await seedValuation('9910', TODAY, 200, null);
+
+      const [r] = await screenCandidates(env, ['9910'], POLICY);
+
+      // Current PER has 180/300 rows below it, exactly 0.60; policy uses < 0.60.
+      expect(r).toMatchObject({ symbol: '9910', pass: false, nodata: false });
       expect(r!.note).toContain('估值未過');
     });
   });
