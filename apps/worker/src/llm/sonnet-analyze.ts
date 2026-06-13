@@ -1,8 +1,10 @@
 import type { Env } from '../env';
 import type { CleanseResult } from './haiku-cleanse';
 
+export const SONNET_ANALYZE_VERSION = 'sonnet_analyze_v2';
+
 export interface AnalysisResult {
-  action: 'buy' | 'hold' | 'watch' | 'sell';
+  action: 'buy' | 'hold' | 'watch' | 'sell' | 'reduce';
   star_rating: number;
   entry_low: number | null;
   entry_high: number | null;
@@ -11,6 +13,9 @@ export interface AnalysisResult {
   operation: string;
   reasoning: string;
   risks: string[];
+  thesis: string;
+  catalysts: string[];
+  invalidation_conditions: string[];
 }
 
 export interface SocialSummary {
@@ -37,6 +42,7 @@ function buildSonnetPrompt(
   triggeredSignals: string[],
   totalScore: number,
   similarCases: LearningCase[],
+  fundamentalsSnapshot: string,
 ): string {
   const casesBlock =
     similarCases.length > 0
@@ -48,7 +54,11 @@ function buildSonnetPrompt(
           .join('\n')
       : '（無歷史案例）';
 
-  return `你是專業台股分析師。根據以下資料，對 ${symbol} ${symbolName} 做出投資建議。
+  return `你是專業投資人，以基本面判斷公司價值、以新聞與消息面判斷進場時機。先問「這家公司值得擁有嗎」，再問「現在是好價格、好時機嗎」。針對 ${symbol} ${symbolName} 輸出投資論點。
+
+【基本面快照】
+${fundamentalsSnapshot}
+（資料新鮮度：季報落後最多 45 天、月營收最多 10 天，皆為已公布之最新值，非即時。）
 
 【價格】收盤價 ${priceData.close}，漲跌幅 ${priceData.change_pct}%
 【技術面】${technicalSummary}
@@ -60,23 +70,88 @@ function buildSonnetPrompt(
 【歷史相似案例】
 ${casesBlock}
 
-請輸出投資建議 JSON（只要 JSON，不要 markdown）：
-{"action": "buy|hold|watch|sell", "star_rating": 1-5, "entry_low": <number|null>, "entry_high": <number|null>, "take_profit": <number|null>, "stop_loss": <number|null>, "operation": "<操作方式>", "reasoning": "<分析理由>", "risks": ["<風險1>", "<風險2>"]}`;
+輸出規則：
+- 先用基本面判斷「值得擁有嗎」，再用消息面判斷「現在進場好嗎」。
+- thesis：一句話投資論點（為何值得買、持有到何時）。
+- catalysts：推動股價的消息面催化劑清單。
+- invalidation_conditions：論點失效的條件清單（盡量寫成可驗證的，如「月營收 YoY 連 2 月轉負」「毛利率連 2 季下滑」「PER 突破自身 3 年 90 百分位」）。
+- 不要輸出固定停利（take_profit 一律 null）；改以論點失效決定出場。
+- 停損預設約 -7%；停損不可比進場中價再低於 -10%（系統會強制 clamp 回 -10%）。
+- action 可為 buy / hold / watch / sell / reduce（reduce = 部分減碼）。
+
+請只輸出 JSON（不要 markdown）：
+{"action": "buy|hold|watch|sell|reduce", "star_rating": 1-5, "entry_low": <number|null>, "entry_high": <number|null>, "take_profit": null, "stop_loss": <number|null>, "operation": "<操作方式>", "reasoning": "<分析理由>", "risks": ["<風險1>"], "thesis": "<投資論點一句話>", "catalysts": ["<催化劑1>"], "invalidation_conditions": ["<失效條件1>"]}`;
 }
 
 /**
- * Post-validate stop_loss: if stop_loss < entry_low * 0.93, force it to entry_low * 0.95.
- * This prevents unreasonably wide stop-loss recommendations.
+ * Clamp stop_loss so it never implies a drawdown worse than -10% from the entry
+ * midpoint. Default guidance is -7% (in the prompt); this is the hard floor.
+ * No clamp when entry bounds are null (midpoint undefined).
  */
-function validateStopLoss(result: AnalysisResult): AnalysisResult {
+function clampStopLoss(result: AnalysisResult): AnalysisResult {
   if (
-    result.stop_loss !== null &&
-    result.entry_low !== null &&
-    result.stop_loss < result.entry_low * 0.93
+    result.stop_loss === null ||
+    result.entry_low === null ||
+    result.entry_high === null
   ) {
-    return { ...result, stop_loss: Math.round(result.entry_low * 0.95 * 100) / 100 };
+    return result;
+  }
+  const midpoint = (result.entry_low + result.entry_high) / 2;
+  const floor = midpoint * 0.9;
+  if (result.stop_loss < floor) {
+    return { ...result, stop_loss: Math.round(floor * 100) / 100 };
   }
   return result;
+}
+
+function parseAnalysisResult(raw: string): AnalysisResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`analysis response is not valid JSON: ${(err as Error).message}`);
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new Error('analysis response must be an object');
+  }
+  const o = parsed as Record<string, unknown>;
+
+  const action = o.action;
+  if (
+    action !== 'buy' && action !== 'hold' && action !== 'watch' &&
+    action !== 'sell' && action !== 'reduce'
+  ) {
+    throw new Error(`analysis response has invalid action: ${String(action)}`);
+  }
+  if (typeof o.thesis !== 'string' || o.thesis.trim().length === 0) {
+    throw new Error('analysis response missing thesis');
+  }
+  if (!Array.isArray(o.catalysts)) {
+    throw new Error('analysis response missing catalysts array');
+  }
+  if (!Array.isArray(o.invalidation_conditions)) {
+    throw new Error('analysis response missing invalidation_conditions array');
+  }
+
+  const toNumOrNull = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+  return {
+    action,
+    star_rating: typeof o.star_rating === 'number' ? o.star_rating : 0,
+    entry_low: toNumOrNull(o.entry_low),
+    entry_high: toNumOrNull(o.entry_high),
+    take_profit: null,
+    stop_loss: toNumOrNull(o.stop_loss),
+    operation: typeof o.operation === 'string' ? o.operation : '',
+    reasoning: typeof o.reasoning === 'string' ? o.reasoning : '',
+    risks: Array.isArray(o.risks) ? o.risks.filter((r): r is string => typeof r === 'string') : [],
+    thesis: o.thesis,
+    catalysts: o.catalysts.filter((c): c is string => typeof c === 'string'),
+    invalidation_conditions: o.invalidation_conditions.filter(
+      (c): c is string => typeof c === 'string',
+    ),
+  };
 }
 
 export async function runSonnetAnalysis(
@@ -91,6 +166,7 @@ export async function runSonnetAnalysis(
   triggeredSignals: string[],
   totalScore: number,
   similarCases: LearningCase[],
+  fundamentalsSnapshot: string,
 ): Promise<AnalysisResult> {
   const prompt = buildSonnetPrompt(
     symbol,
@@ -103,6 +179,7 @@ export async function runSonnetAnalysis(
     triggeredSignals,
     totalScore,
     similarCases,
+    fundamentalsSnapshot,
   );
 
   const res = await fetch(env.AI_GATEWAY_URL, {
@@ -117,7 +194,7 @@ export async function runSonnetAnalysis(
       temperature: 0.3,
       response_format: { type: 'json_object' },
       messages: [
-        { role: 'system', content: '你是專業台股分析師。請只輸出 JSON，不要 markdown。' },
+        { role: 'system', content: '你是專業投資人。請只輸出 JSON，不要 markdown。' },
         { role: 'user', content: prompt },
       ],
     }),
@@ -137,9 +214,8 @@ export async function runSonnetAnalysis(
     throw new Error('No content in DeepSeek response');
   }
 
-  const parsed = JSON.parse(choice.message.content) as AnalysisResult;
-  return validateStopLoss(parsed);
+  return clampStopLoss(parseAnalysisResult(choice.message.content));
 }
 
 // Exported for testing
-export { buildSonnetPrompt, validateStopLoss };
+export { buildSonnetPrompt, clampStopLoss, parseAnalysisResult };
