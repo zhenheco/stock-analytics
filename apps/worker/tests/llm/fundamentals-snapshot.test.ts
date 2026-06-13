@@ -35,6 +35,24 @@ describe('buildFundamentalsSnapshot', () => {
     expect(snapshot).toContain('殖利率');
   });
 
+  it('renders FinMind dividend_yield percentage numbers without multiplying by 100', () => {
+    const snapshot = buildFundamentalsSnapshot(
+      [],
+      [],
+      {
+        per: 18.2,
+        per_percentile_3y: 0.48,
+        pbr: 2.4,
+        dividend_yield: 2.1,
+        dividend_yield_mean_3y: 2.0,
+      },
+    );
+
+    expect(snapshot).toContain('殖利率 2.1%');
+    expect(snapshot).toContain('3 年均 2.0%');
+    expect(snapshot).not.toContain('210%');
+  });
+
   it('returns 基本面資料不足 when all inputs empty/null', () => {
     const snapshot = buildFundamentalsSnapshot([], [], null);
     expect(snapshot).toBe('基本面資料不足');

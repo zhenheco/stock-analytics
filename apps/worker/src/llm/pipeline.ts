@@ -86,6 +86,11 @@ function num(n: number | null): string {
   return n === null || n === undefined ? '—' : String(n);
 }
 
+function percentagePoint(n: number | null): string {
+  if (n === null || n === undefined) return '—';
+  return `${Number.isInteger(n) ? n.toFixed(1) : String(n)}%`;
+}
+
 export function buildFundamentalsSnapshot(
   quarterly: QuarterlyRow[],
   monthly: MonthlyRow[],
@@ -116,7 +121,7 @@ export function buildFundamentalsSnapshot(
   if (valuation !== null) {
     lines.push(
       `估值: PER ${num(valuation.per)}（3 年百分位 ${pct(valuation.per_percentile_3y)}）, ` +
-        `PBR ${num(valuation.pbr)}, 殖利率 ${pct(valuation.dividend_yield)}（3 年均 ${pct(valuation.dividend_yield_mean_3y)}）`,
+        `PBR ${num(valuation.pbr)}, 殖利率 ${percentagePoint(valuation.dividend_yield)}（3 年均 ${percentagePoint(valuation.dividend_yield_mean_3y)}）`,
     );
   } else {
     lines.push('估值資料不足');
