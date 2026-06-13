@@ -137,4 +137,44 @@ describe('runCandidatePipeline', () => {
     expect(row?.fundamental_pass).toBe(0);
     expect(row?.fundamental_note).toBeNull();
   });
+
+  it('degrades to the unscreened top 50 when fundamental screening throws', async () => {
+    await env.DB.prepare(`DELETE FROM replacement_policy WHERE key = 'screen_enabled'`).run();
+
+    const symbolStatements = Array.from({ length: 55 }, (_, index) => {
+      const symbol = `T${String(index).padStart(3, '0')}`;
+      return [
+        env.DB.prepare(
+          `INSERT INTO universe (symbol, name, market) VALUES (?, ?, 'TWSE')`,
+        ).bind(symbol, symbol),
+        env.DB.prepare(
+          `INSERT INTO sensitive_factor_mapping
+             (factor_key, symbol, direction, order_of_effect, confidence, source)
+           VALUES ('ai_server_capex', ?, 'positive', ?, 0.8, 'test')`,
+        ).bind(symbol, index + 1),
+      ];
+    }).flat();
+    await env.DB.batch(symbolStatements);
+
+    const flakyDb = Object.create(env.DB) as D1Database;
+    flakyDb.prepare = ((query: string) => {
+      if (query.includes('industry LIKE')) {
+        throw new Error('transient D1 failure');
+      }
+      return env.DB.prepare(query);
+    }) as D1Database['prepare'];
+
+    await expect(runCandidatePipeline({ ...env, DB: flakyDb })).resolves.toMatchObject({
+      candidatesWritten: 50,
+    });
+
+    const rows = await env.DB.prepare(
+      `SELECT symbol, fundamental_pass, fundamental_note
+         FROM candidates
+        ORDER BY total_score DESC`,
+    ).all<{ symbol: string; fundamental_pass: number; fundamental_note: string | null }>();
+    expect(rows.results).toHaveLength(50);
+    expect(rows.results.every((row) => row.fundamental_pass === 0)).toBe(true);
+    expect(rows.results.every((row) => row.fundamental_note === null)).toBe(true);
+  });
 });

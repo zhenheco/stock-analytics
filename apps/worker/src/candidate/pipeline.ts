@@ -47,30 +47,37 @@ export async function runCandidatePipeline(
   let screenPass = 0;
   let screenFail = 0;
   let screenNodata = 0;
+  let screeningApplied = false;
 
   if (screenPolicy.enabled) {
     const top150 = scored.slice(0, 150);
-    const screenResults = await screenCandidates(
-      env,
-      top150.map((candidate) => candidate.symbol),
-      screenPolicy,
-    );
-    for (const result of screenResults) {
-      screenBySymbol.set(result.symbol, result);
-      if (result.nodata) {
-        screenNodata += 1;
-      } else if (result.pass) {
-        screenPass += 1;
-      } else {
-        screenFail += 1;
+    try {
+      const screenResults = await screenCandidates(
+        env,
+        top150.map((candidate) => candidate.symbol),
+        screenPolicy,
+      );
+      screeningApplied = true;
+      for (const result of screenResults) {
+        screenBySymbol.set(result.symbol, result);
+        if (result.nodata) {
+          screenNodata += 1;
+        } else if (result.pass) {
+          screenPass += 1;
+        } else {
+          screenFail += 1;
+        }
       }
+      const passedSymbols = new Set(
+        screenResults.filter((result) => result.pass).map((result) => result.symbol),
+      );
+      topCandidates = top150
+        .filter((candidate) => passedSymbols.has(candidate.symbol))
+        .slice(0, 50);
+    } catch (err) {
+      console.error('[candidate-pipeline] screening failed, degrading to unscreened', err);
+      topCandidates = scored.slice(0, 50);
     }
-    const passedSymbols = new Set(
-      screenResults.filter((result) => result.pass).map((result) => result.symbol),
-    );
-    topCandidates = top150
-      .filter((candidate) => passedSymbols.has(candidate.symbol))
-      .slice(0, 50);
   } else {
     topCandidates = scored.slice(0, 50);
   }
@@ -127,13 +134,13 @@ export async function runCandidatePipeline(
           JSON.stringify(candidate.topFactors),
           Math.min(candidate.totalScore / 10, 1),
           candidate.themeTag,
-          screenPolicy.enabled && screenBySymbol.get(candidate.symbol)?.pass ? 1 : 0,
-          screenPolicy.enabled ? (screenBySymbol.get(candidate.symbol)?.note ?? null) : null,
+          screeningApplied && screenBySymbol.get(candidate.symbol)?.pass ? 1 : 0,
+          screeningApplied ? (screenBySymbol.get(candidate.symbol)?.note ?? null) : null,
         )),
     );
   }
 
-  if (screenPolicy.enabled) {
+  if (screeningApplied) {
     await db
       .prepare(
         `INSERT INTO metrics_daily (
