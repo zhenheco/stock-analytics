@@ -32,6 +32,8 @@ interface DiscordMessage {
   id: string;
 }
 
+const DISCORD_FIELD_VALUE_LIMIT = 1024;
+
 function actionLabel(action: string): string {
   switch (action) {
     case 'buy':
@@ -69,6 +71,11 @@ function parseJsonArray<T>(raw: string | null): T[] {
   }
 }
 
+function truncateFieldValue(value: string): string {
+  if (value.length <= DISCORD_FIELD_VALUE_LIMIT) return value;
+  return `${value.slice(0, DISCORD_FIELD_VALUE_LIMIT - 1)}…`;
+}
+
 function buildEmbed(
   rec: RecommendationRow,
   name: string,
@@ -87,10 +94,12 @@ function buildEmbed(
     const catalysts = parseJsonArray<string>(rec.catalysts);
     const invalidations = parseJsonArray<string>(rec.invalidation_conditions);
 
-    fields.push({ name: '投資論點', value: rec.thesis!.slice(0, 1000) });
+    fields.push({ name: '投資論點', value: truncateFieldValue(rec.thesis!) });
     fields.push({
       name: '催化劑',
-      value: catalysts.length > 0 ? catalysts.map((c) => `• ${c}`).join('\n') : '—',
+      value: truncateFieldValue(
+        catalysts.length > 0 ? catalysts.map((c) => `• ${c}`).join('\n') : '—',
+      ),
     });
     fields.push({
       name: '買進區間',
@@ -100,7 +109,9 @@ function buildEmbed(
     fields.push({ name: '停損', value: `${rec.stop_loss ?? '—'}`, inline: true });
     fields.push({
       name: '失效條件',
-      value: invalidations.length > 0 ? invalidations.map((c) => `• ${c}`).join('\n') : '—',
+      value: truncateFieldValue(
+        invalidations.length > 0 ? invalidations.map((c) => `• ${c}`).join('\n') : '—',
+      ),
     });
     if (rec.operation) {
       fields.push({ name: '操作方式', value: rec.operation });

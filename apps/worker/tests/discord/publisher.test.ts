@@ -164,6 +164,28 @@ describe('buildEmbed v2 thesis card', () => {
     expect(names).not.toContain('投資論點');
     expect(names).not.toContain('催化劑');
   });
+
+  it('truncates long v2 field values with an ellipsis', () => {
+    const longText = 'a'.repeat(2000);
+    const payload = buildEmbed(
+      {
+        ...MOCK_REC,
+        thesis: longText,
+        catalysts: JSON.stringify([longText]),
+        invalidation_conditions: JSON.stringify([longText]),
+      },
+      '台積電',
+    ) as {
+      embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
+    };
+
+    const fields = payload.embeds[0]!.fields;
+    for (const name of ['投資論點', '催化劑', '失效條件']) {
+      const value = fields.find((f) => f.name === name)!.value;
+      expect(value.length).toBeLessThanOrEqual(1024);
+      expect(value.endsWith('…')).toBe(true);
+    }
+  });
 });
 
 describe('publishRecommendations', () => {
