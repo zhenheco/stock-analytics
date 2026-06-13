@@ -219,10 +219,34 @@ async function checkRevenueRule(db: D1Database, symbol: string): Promise<RuleHit
   return null;
 }
 
+async function checkGrossMarginRule(db: D1Database, symbol: string): Promise<RuleHit | null> {
+  const rows = await db
+    .prepare(
+      `SELECT quarter, gross_margin FROM fundamentals_quarterly
+        WHERE symbol = ? AND gross_margin IS NOT NULL
+        ORDER BY quarter DESC LIMIT 3`,
+    )
+    .bind(symbol)
+    .all<{ quarter: string; gross_margin: number }>();
+  if (rows.results.length < 3) return null;
+
+  const [q0, q1, q2] = rows.results;
+  if (q0!.gross_margin < q1!.gross_margin && q1!.gross_margin < q2!.gross_margin) {
+    return {
+      rule: 'gross_margin',
+      detail: `毛利率連 2 季下滑（${q2!.quarter}: ${(q2!.gross_margin * 100).toFixed(1)}% → ${q1!.quarter}: ${(q1!.gross_margin * 100).toFixed(1)}% → ${q0!.quarter}: ${(q0!.gross_margin * 100).toFixed(1)}%）`,
+    };
+  }
+
+  return null;
+}
+
 async function evaluateInvalidationRules(db: D1Database, symbol: string): Promise<RuleHit[]> {
   const hits: RuleHit[] = [];
   const revenue = await checkRevenueRule(db, symbol);
   if (revenue) hits.push(revenue);
+  const grossMargin = await checkGrossMarginRule(db, symbol);
+  if (grossMargin) hits.push(grossMargin);
   return hits;
 }
 

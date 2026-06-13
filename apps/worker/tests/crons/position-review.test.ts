@@ -246,3 +246,103 @@ describe('runPositionReview - Rule A revenue YoY negative 2 consecutive months',
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('runPositionReview - Rule B gross margin declining 2 consecutive quarters', () => {
+  beforeEach(async () => {
+    await applyAllMigrations(env.DB);
+    vi.restoreAllMocks();
+    await resetTables();
+    (env as unknown as { DISCORD_WEBHOOK_URL: string }).DISCORD_WEBHOOK_URL = WEBHOOK;
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('alerts when the 3 latest quarters are strictly decreasing', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q3', 0.55),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q4', 0.52),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-Q1', 0.49),
+    ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(1);
+    const card = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
+    };
+    expect(card.embeds[0]!.fields.some((field) => field.name.includes('毛利率'))).toBe(true);
+    const log = await env.DB
+      .prepare(`SELECT reason_code FROM decision_log WHERE symbol = ?`)
+      .bind('2330')
+      .first<{ reason_code: string }>();
+    expect(log?.reason_code).toBe('invalidation:gross_margin');
+  });
+
+  it('does not alert when the latest quarter ticks back up', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q3', 0.55),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q4', 0.52),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-Q1', 0.53),
+    ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not alert on a flat equal step', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q3', 0.52),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q4', 0.52),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-Q1', 0.49),
+    ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('skips the rule when fewer than 3 quarters of data exist', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q4', 0.55),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-Q1', 0.49),
+    ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
