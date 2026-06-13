@@ -126,69 +126,74 @@ export function buildFundamentalsSnapshot(
 }
 
 async function loadFundamentalsSnapshot(env: Env, symbol: string): Promise<string> {
-  const quarterly = await env.DB.prepare(
-    `SELECT quarter, eps, gross_margin, roe_ttm
-       FROM fundamentals_quarterly WHERE symbol = ? ORDER BY quarter DESC LIMIT 4`,
-  )
-    .bind(symbol)
-    .all<QuarterlyRow>();
+  try {
+    const quarterly = await env.DB.prepare(
+      `SELECT quarter, eps, gross_margin, roe_ttm
+         FROM fundamentals_quarterly WHERE symbol = ? ORDER BY quarter DESC LIMIT 4`,
+    )
+      .bind(symbol)
+      .all<QuarterlyRow>();
 
-  const monthly = await env.DB.prepare(
-    `SELECT month, revenue_yoy
-       FROM fundamentals_monthly WHERE symbol = ? ORDER BY month DESC LIMIT 3`,
-  )
-    .bind(symbol)
-    .all<MonthlyRow>();
+    const monthly = await env.DB.prepare(
+      `SELECT month, revenue_yoy
+         FROM fundamentals_monthly WHERE symbol = ? ORDER BY month DESC LIMIT 3`,
+    )
+      .bind(symbol)
+      .all<MonthlyRow>();
 
-  const latestVal = await env.DB.prepare(
-    `SELECT per, pbr, dividend_yield
-       FROM valuation_daily WHERE symbol = ? ORDER BY date DESC LIMIT 1`,
-  )
-    .bind(symbol)
-    .first<{ per: number | null; pbr: number | null; dividend_yield: number | null }>();
+    const latestVal = await env.DB.prepare(
+      `SELECT per, pbr, dividend_yield
+         FROM valuation_daily WHERE symbol = ? ORDER BY date DESC LIMIT 1`,
+    )
+      .bind(symbol)
+      .first<{ per: number | null; pbr: number | null; dividend_yield: number | null }>();
 
-  let valuation: ValuationSnapshot | null = null;
-  if (latestVal) {
-    const threeYearsAgo = new Date(Date.now() - 3 * 365 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .slice(0, 10);
+    let valuation: ValuationSnapshot | null = null;
+    if (latestVal) {
+      const threeYearsAgo = new Date(Date.now() - 3 * 365 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
 
-    let perPercentile: number | null = null;
-    let dividendYieldMean: number | null = null;
+      let perPercentile: number | null = null;
+      let dividendYieldMean: number | null = null;
 
-    if (latestVal.per !== null && latestVal.per !== undefined) {
-      const perStats = await env.DB.prepare(
-        `SELECT
-           AVG(CASE WHEN per <= ? THEN 1.0 ELSE 0.0 END) AS pct,
-           AVG(dividend_yield) AS dy_mean
-         FROM valuation_daily
-         WHERE symbol = ? AND date >= ? AND per IS NOT NULL`,
-      )
-        .bind(latestVal.per, symbol, threeYearsAgo)
-        .first<{ pct: number | null; dy_mean: number | null }>();
-      perPercentile = perStats?.pct ?? null;
-      dividendYieldMean = perStats?.dy_mean ?? null;
-    } else {
-      const dyStats = await env.DB.prepare(
-        `SELECT AVG(dividend_yield) AS dy_mean
-         FROM valuation_daily
-         WHERE symbol = ? AND date >= ? AND dividend_yield IS NOT NULL`,
-      )
-        .bind(symbol, threeYearsAgo)
-        .first<{ dy_mean: number | null }>();
-      dividendYieldMean = dyStats?.dy_mean ?? null;
+      if (latestVal.per !== null && latestVal.per !== undefined) {
+        const perStats = await env.DB.prepare(
+          `SELECT
+             AVG(CASE WHEN per <= ? THEN 1.0 ELSE 0.0 END) AS pct,
+             AVG(dividend_yield) AS dy_mean
+           FROM valuation_daily
+           WHERE symbol = ? AND date >= ? AND per IS NOT NULL`,
+        )
+          .bind(latestVal.per, symbol, threeYearsAgo)
+          .first<{ pct: number | null; dy_mean: number | null }>();
+        perPercentile = perStats?.pct ?? null;
+        dividendYieldMean = perStats?.dy_mean ?? null;
+      } else {
+        const dyStats = await env.DB.prepare(
+          `SELECT AVG(dividend_yield) AS dy_mean
+           FROM valuation_daily
+           WHERE symbol = ? AND date >= ? AND dividend_yield IS NOT NULL`,
+        )
+          .bind(symbol, threeYearsAgo)
+          .first<{ dy_mean: number | null }>();
+        dividendYieldMean = dyStats?.dy_mean ?? null;
+      }
+
+      valuation = {
+        per: latestVal.per,
+        per_percentile_3y: perPercentile,
+        pbr: latestVal.pbr,
+        dividend_yield: latestVal.dividend_yield,
+        dividend_yield_mean_3y: dividendYieldMean,
+      };
     }
 
-    valuation = {
-      per: latestVal.per,
-      per_percentile_3y: perPercentile,
-      pbr: latestVal.pbr,
-      dividend_yield: latestVal.dividend_yield,
-      dividend_yield_mean_3y: dividendYieldMean,
-    };
+    return buildFundamentalsSnapshot(quarterly.results, monthly.results, valuation);
+  } catch (err) {
+    console.error(`Failed to load fundamentals snapshot for ${symbol}`, err);
+    return buildFundamentalsSnapshot([], [], null);
   }
-
-  return buildFundamentalsSnapshot(quarterly.results, monthly.results, valuation);
 }
 
 async function ensureSonnetAnalyzeV2PromptVersion(env: Env): Promise<void> {

@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { env } from 'cloudflare:test';
 import { runLlmPipeline } from '../../src/llm/pipeline';
 import { SONNET_ANALYZE_VERSION } from '../../src/llm/sonnet-analyze';
+import type { Env } from '../../src/env';
 
 const CLEANSE_JSON = JSON.stringify({
   entities: ['台積電'],
@@ -30,6 +31,75 @@ function deepseekResponse(content: string): Response {
     JSON.stringify({ choices: [{ message: { content } }], model: 'deepseek-chat' }),
     { status: 200, headers: { 'content-type': 'application/json' } },
   );
+}
+
+function createDbWithFailingFundamentals(insertBinds: unknown[][]): D1Database {
+  return {
+    prepare(sql: string) {
+      let binds: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          binds = args;
+          return stmt;
+        },
+        async all() {
+          if (sql.includes('FROM raw_posts') && sql.includes('title, content')) {
+            return { results: [] };
+          }
+          if (sql.includes('FROM raw_news') && sql.includes('title, summary')) {
+            return { results: [] };
+          }
+          if (sql.includes('FROM llm_learning_cases')) {
+            return { results: [] };
+          }
+          if (sql.includes('FROM fundamentals_quarterly')) {
+            throw new Error('D1 fundamentals unavailable');
+          }
+          if (sql.includes('SELECT source, url FROM raw_posts')) {
+            return { results: [] };
+          }
+          if (sql.includes('SELECT source, url FROM raw_news')) {
+            return { results: [] };
+          }
+          throw new Error(`unexpected all query: ${sql}`);
+        },
+        async first() {
+          if (sql.includes('SELECT symbol, name FROM watchlist')) {
+            return { symbol: '2330', name: '台積電' };
+          }
+          if (sql.includes('FROM price_daily') && sql.includes('OFFSET 1')) {
+            return { close: 100 };
+          }
+          if (sql.includes('FROM price_daily')) {
+            return {
+              close: 100,
+              high: null,
+              low: null,
+              volume: null,
+              foreign_buy: null,
+              trust_buy: null,
+              dealer_buy: null,
+            };
+          }
+          if (sql.includes('COUNT(*) as cnt FROM raw_posts')) {
+            return { cnt: 0 };
+          }
+          throw new Error(`unexpected first query: ${sql}`);
+        },
+        async run() {
+          if (sql.includes('INSERT OR IGNORE INTO prompt_versions')) {
+            return { success: true };
+          }
+          if (sql.includes('INSERT INTO recommendations')) {
+            insertBinds.push(binds);
+            return { success: true };
+          }
+          throw new Error(`unexpected run query: ${sql}`);
+        },
+      };
+      return stmt;
+    },
+  } as unknown as D1Database;
 }
 
 describe('runLlmPipeline (v2)', () => {
@@ -129,5 +199,28 @@ describe('runLlmPipeline (v2)', () => {
 
     expect(capturedSonnetPrompts).toHaveLength(1);
     expect(capturedSonnetPrompts[0]).toContain('估值: PER —（3 年百分位 —）');
+  });
+
+  it('degrades fundamentals snapshot to fallback when a fundamentals query fails', async () => {
+    const insertedRecommendations: unknown[][] = [];
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const pipelineEnv = {
+      ...env,
+      DB: createDbWithFailingFundamentals(insertedRecommendations),
+    } as Env;
+
+    try {
+      await runLlmPipeline(pipelineEnv, '2330', [], 3.5, 'pre_market');
+
+      expect(capturedSonnetPrompts).toHaveLength(1);
+      expect(capturedSonnetPrompts[0]).toContain('基本面資料不足');
+      expect(insertedRecommendations).toHaveLength(1);
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to load fundamentals snapshot'),
+        expect.any(Error),
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
