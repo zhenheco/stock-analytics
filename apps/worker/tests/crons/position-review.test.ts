@@ -80,6 +80,23 @@ async function seedThesis(symbol: string, thesis: string) {
     .run();
 }
 
+async function seedValuationSeries(symbol: string, pers: number[], endDate: string) {
+  const end = new Date(`${endDate}T00:00:00Z`);
+  const statements = pers
+    .slice()
+    .reverse()
+    .map((per, index) => {
+      const date = new Date(end.getTime() - index * 86_400_000).toISOString().slice(0, 10);
+      return env.DB
+        .prepare(`INSERT INTO valuation_daily (symbol, date, per) VALUES (?, ?, ?)`)
+        .bind(symbol, date, per);
+    });
+
+  for (let index = 0; index < statements.length; index += 90) {
+    await env.DB.batch(statements.slice(index, index + 90));
+  }
+}
+
 describe('runPositionReview - hard SL/TP behavior unchanged', () => {
   beforeEach(async () => {
     await applyAllMigrations(env.DB);
@@ -338,6 +355,61 @@ describe('runPositionReview - Rule B gross margin declining 2 consecutive quarte
         .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
         .bind('2330', '2026-Q1', 0.49),
     ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('runPositionReview - Rule C PER above own 3-year 90th percentile', () => {
+  beforeEach(async () => {
+    await applyAllMigrations(env.DB);
+    vi.restoreAllMocks();
+    await resetTables();
+    (env as unknown as { DISCORD_WEBHOOK_URL: string }).DISCORD_WEBHOOK_URL = WEBHOOK;
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('alerts when current PER exceeds the 90th percentile over 252 rows', async () => {
+    await seedHeldPosition('2330', '台積電');
+    const history = Array.from({ length: 251 }, (_, index) => index + 1);
+    await seedValuationSeries('2330', [...history, 228], '2026-05-01');
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(1);
+    const card = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
+    };
+    expect(card.embeds[0]!.fields.some((field) => field.name.includes('估值'))).toBe(true);
+    const log = await env.DB
+      .prepare(`SELECT reason_code FROM decision_log WHERE symbol = ?`)
+      .bind('2330')
+      .first<{ reason_code: string }>();
+    expect(log?.reason_code).toBe('invalidation:valuation');
+  });
+
+  it('does not alert when current PER equals the 90th percentile exactly', async () => {
+    await seedHeldPosition('2330', '台積電');
+    const history = Array.from({ length: 251 }, (_, index) => index + 1);
+    await seedValuationSeries('2330', [...history, 227], '2026-05-01');
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('skips the rule when fewer than 252 rows exist', async () => {
+    await seedHeldPosition('2330', '台積電');
+    const history = Array.from({ length: 250 }, (_, index) => index + 1);
+    await seedValuationSeries('2330', [...history, 999], '2026-05-01');
     const fetchMock = mockFetchOk();
 
     const result = await runPositionReview(env);

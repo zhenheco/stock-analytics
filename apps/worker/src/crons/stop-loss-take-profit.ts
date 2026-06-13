@@ -175,6 +175,9 @@ interface RuleHit {
   detail: string;
 }
 
+const VALUATION_WINDOW_DAYS = 1095;
+const VALUATION_MIN_ROWS = 252;
+
 async function loadEligibleSymbols(db: D1Database): Promise<EligibleSymbolRow[]> {
   const rows = await db
     .prepare(
@@ -241,12 +244,42 @@ async function checkGrossMarginRule(db: D1Database, symbol: string): Promise<Rul
   return null;
 }
 
+async function checkValuationRule(db: D1Database, symbol: string): Promise<RuleHit | null> {
+  const rows = await db
+    .prepare(
+      `SELECT per, date FROM valuation_daily
+        WHERE symbol = ?
+          AND per IS NOT NULL
+          AND date >= date((SELECT MAX(date) FROM valuation_daily WHERE symbol = ?), ?)
+        ORDER BY date DESC`,
+    )
+    .bind(symbol, symbol, `-${VALUATION_WINDOW_DAYS} days`)
+    .all<{ per: number; date: string }>();
+  const pers = rows.results.map((row) => row.per);
+  if (pers.length < VALUATION_MIN_ROWS) return null;
+
+  const currentPer = pers[0]!;
+  const sorted = [...pers].sort((a, b) => a - b);
+  const rank = Math.ceil(0.9 * sorted.length);
+  const p90 = sorted[Math.min(Math.max(rank, 1), sorted.length) - 1]!;
+  if (currentPer > p90) {
+    return {
+      rule: 'valuation',
+      detail: `PER ${currentPer.toFixed(2)} 高於自身 3 年 90 百分位 ${p90.toFixed(2)}`,
+    };
+  }
+
+  return null;
+}
+
 async function evaluateInvalidationRules(db: D1Database, symbol: string): Promise<RuleHit[]> {
   const hits: RuleHit[] = [];
   const revenue = await checkRevenueRule(db, symbol);
   if (revenue) hits.push(revenue);
   const grossMargin = await checkGrossMarginRule(db, symbol);
   if (grossMargin) hits.push(grossMargin);
+  const valuation = await checkValuationRule(db, symbol);
+  if (valuation) hits.push(valuation);
   return hits;
 }
 
