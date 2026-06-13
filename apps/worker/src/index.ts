@@ -9,7 +9,7 @@ import { runSimulationEngine } from './simulation/engine';
 import { runWeightReview } from './review/engine';
 import { runRefreshUniverse } from './crons/refresh-universe';
 import { expirePendingCandidates } from './crons/expire-pending';
-import { runStopLossTakeProfit } from './crons/stop-loss-take-profit';
+import { runPositionReview } from './crons/stop-loss-take-profit';
 import { runFundamentalsRefresh } from './crons/fundamentals-refresh';
 
 export default {
@@ -84,9 +84,9 @@ export default {
       ctx.waitUntil(expirePendingCandidates(env));
     }
 
-    // 06:45 UTC = 14:45 TPE — paper stop-loss / take-profit daily-close check
+    // 06:45 UTC = 14:45 TPE — 持倉論點監控（硬停損/停利 + 三條失效規則警示）
     if (event.cron === '45 6 * * 1-5') {
-      ctx.waitUntil(runStopLossTakeProfit(env));
+      ctx.waitUntil(runPositionReview(env));
     }
 
     // 05:50 UTC = 13:50 TPE — watchlist fundamentals refresh
