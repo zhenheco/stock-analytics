@@ -121,6 +121,11 @@ describe('clampStopLoss', () => {
     expect(clampStopLoss(result).stop_loss).toBe(729);
   });
 
+  it('clamps stop_loss to -10% when only entry_low is present', () => {
+    const result: AnalysisResult = { ...MOCK_ANALYSIS, entry_low: 100, entry_high: null, stop_loss: 89 };
+    expect(clampStopLoss(result).stop_loss).toBe(90);
+  });
+
   it('no clamp when entry bounds null', () => {
     const result: AnalysisResult = { ...MOCK_ANALYSIS, entry_low: null, entry_high: null, stop_loss: 100 };
     expect(clampStopLoss(result).stop_loss).toBe(100);

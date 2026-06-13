@@ -85,19 +85,21 @@ ${casesBlock}
 
 /**
  * Clamp stop_loss so it never implies a drawdown worse than -10% from the entry
- * midpoint. Default guidance is -7% (in the prompt); this is the hard floor.
- * No clamp when entry bounds are null (midpoint undefined).
+ * reference price. Use midpoint when both bounds exist, otherwise use the one
+ * available bound. No clamp when both entry bounds are null.
  */
 function clampStopLoss(result: AnalysisResult): AnalysisResult {
   if (
     result.stop_loss === null ||
-    result.entry_low === null ||
-    result.entry_high === null
+    (result.entry_low === null && result.entry_high === null)
   ) {
     return result;
   }
-  const midpoint = (result.entry_low + result.entry_high) / 2;
-  const floor = midpoint * 0.9;
+  const reference =
+    result.entry_low !== null && result.entry_high !== null
+      ? (result.entry_low + result.entry_high) / 2
+      : (result.entry_low ?? result.entry_high)!;
+  const floor = reference * 0.9;
   if (result.stop_loss < floor) {
     return { ...result, stop_loss: Math.round(floor * 100) / 100 };
   }
