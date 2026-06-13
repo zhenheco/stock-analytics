@@ -137,6 +137,14 @@ function parseAnalysisResult(raw: string): AnalysisResult {
 
   const toNumOrNull = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) ? v : null;
+  const truncateText = (value: string, maxLength: number): string => {
+    if (value.length <= maxLength) return value;
+    const chars = Array.from(value).slice(0, maxLength);
+    while (chars.join('').length > maxLength) {
+      chars.pop();
+    }
+    return chars.join('');
+  };
 
   return {
     action,
@@ -148,11 +156,13 @@ function parseAnalysisResult(raw: string): AnalysisResult {
     operation: typeof o.operation === 'string' ? o.operation : '',
     reasoning: typeof o.reasoning === 'string' ? o.reasoning : '',
     risks: Array.isArray(o.risks) ? o.risks.filter((r): r is string => typeof r === 'string') : [],
-    thesis: o.thesis,
-    catalysts: o.catalysts.filter((c): c is string => typeof c === 'string'),
+    thesis: truncateText(o.thesis, 1000),
+    catalysts: o.catalysts
+      .filter((c): c is string => typeof c === 'string')
+      .map((c) => truncateText(c, 200)),
     invalidation_conditions: o.invalidation_conditions.filter(
       (c): c is string => typeof c === 'string',
-    ),
+    ).map((c) => truncateText(c, 200)),
   };
 }
 

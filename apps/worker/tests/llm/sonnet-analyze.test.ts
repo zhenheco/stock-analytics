@@ -167,6 +167,22 @@ describe('parseAnalysisResult', () => {
     const raw = JSON.stringify({ ...MOCK_ANALYSIS, catalysts: 'oops' });
     expect(() => parseAnalysisResult(raw)).toThrow(/catalysts/);
   });
+
+  it('truncates overlong v2 text fields instead of rejecting the recommendation', () => {
+    const raw = JSON.stringify({
+      ...MOCK_ANALYSIS,
+      thesis: '投資論點'.repeat(500),
+      catalysts: ['催化劑'.repeat(100), '短催化'],
+      invalidation_conditions: ['失效條件'.repeat(100)],
+    });
+
+    const parsed = parseAnalysisResult(raw);
+
+    expect(parsed.thesis.length).toBeLessThanOrEqual(1000);
+    expect(parsed.catalysts[0]!.length).toBeLessThanOrEqual(200);
+    expect(parsed.catalysts[1]).toBe('短催化');
+    expect(parsed.invalidation_conditions[0]!.length).toBeLessThanOrEqual(200);
+  });
 });
 
 describe('runSonnetAnalysis', () => {

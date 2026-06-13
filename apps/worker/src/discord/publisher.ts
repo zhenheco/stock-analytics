@@ -33,6 +33,7 @@ interface DiscordMessage {
 }
 
 const DISCORD_FIELD_VALUE_LIMIT = 1024;
+const BIDI_CONTROL_CHARS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 
 function actionLabel(action: string): string {
   switch (action) {
@@ -81,6 +82,12 @@ function truncateFieldValue(value: string): string {
   return `${chars.join('')}${ellipsis}`;
 }
 
+function sanitizeLlmFieldValue(value: string): string {
+  return value
+    .replace(BIDI_CONTROL_CHARS, '')
+    .replace(/[`[\]]/g, (char) => `\\${char}`);
+}
+
 function buildEmbed(
   rec: RecommendationRow,
   name: string,
@@ -99,11 +106,16 @@ function buildEmbed(
     const catalysts = parseJsonArray<string>(rec.catalysts);
     const invalidations = parseJsonArray<string>(rec.invalidation_conditions);
 
-    fields.push({ name: '投資論點', value: truncateFieldValue(rec.thesis!) });
+    fields.push({
+      name: '投資論點',
+      value: truncateFieldValue(sanitizeLlmFieldValue(rec.thesis!)),
+    });
     fields.push({
       name: '催化劑',
       value: truncateFieldValue(
-        catalysts.length > 0 ? catalysts.map((c) => `• ${c}`).join('\n') : '—',
+        catalysts.length > 0
+          ? catalysts.map((c) => `• ${sanitizeLlmFieldValue(c)}`).join('\n')
+          : '—',
       ),
     });
     fields.push({
@@ -115,7 +127,9 @@ function buildEmbed(
     fields.push({
       name: '失效條件',
       value: truncateFieldValue(
-        invalidations.length > 0 ? invalidations.map((c) => `• ${c}`).join('\n') : '—',
+        invalidations.length > 0
+          ? invalidations.map((c) => `• ${sanitizeLlmFieldValue(c)}`).join('\n')
+          : '—',
       ),
     });
     if (rec.operation) {

@@ -238,6 +238,33 @@ describe('buildEmbed v2 thesis card', () => {
     expect(JSON.parse(JSON.stringify(value))).toBe(value);
     expect(value.endsWith('…')).toBe(true);
   });
+
+  it('escapes LLM markdown links and strips bidi controls from v2 fields at render time', () => {
+    const payload = buildEmbed(
+      {
+        ...MOCK_REC,
+        thesis: '投資論點 [釣魚](https://evil.com) ‮x',
+        catalysts: JSON.stringify(['催化 `code` [來源](https://evil.com)']),
+        invalidation_conditions: JSON.stringify(['失效 ] spoof [ ‮']),
+      },
+      '台積電',
+    ) as {
+      embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
+    };
+
+    const fields = payload.embeds[0]!.fields;
+    const thesis = fields.find((field) => field.name === '投資論點')!.value;
+    const catalysts = fields.find((field) => field.name === '催化劑')!.value;
+    const invalidations = fields.find((field) => field.name === '失效條件')!.value;
+
+    expect(thesis).toContain('\\[釣魚\\](https://evil.com)');
+    expect(catalysts).toContain('\\`code\\`');
+    expect(catalysts).toContain('\\[來源\\](https://evil.com)');
+    expect(invalidations).toContain('\\]');
+    for (const value of [thesis, catalysts, invalidations]) {
+      expect(value).not.toMatch(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/u);
+    }
+  });
 });
 
 describe('publishRecommendations', () => {
