@@ -624,4 +624,43 @@ describe('runPositionReview - eligibility and multi-rule card', () => {
     const ruleFields = card.embeds[0]!.fields.filter((field) => field.name.startsWith('失效規則'));
     expect(ruleFields).toHaveLength(2);
   });
+
+  it('continues reviewing later symbols when one invalidation alert webhook fails', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await seedHeldPosition('2454', '聯發科');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-04', -0.02),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-05', -0.1),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2454', '2026-04', -0.03),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2454', '2026-05', -0.12),
+    ]);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('webhook failed', { status: 500 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchMock;
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(runPositionReview(env)).resolves.toMatchObject({ triggered: 0, alerted: 1 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenCalledWith(
+      '[position-review] alert failed for 2330',
+      expect.any(Error),
+    );
+    const logs = await env.DB
+      .prepare(`SELECT symbol, reason_code FROM decision_log ORDER BY symbol`)
+      .all<{ symbol: string; reason_code: string }>();
+    expect(logs.results).toEqual([
+      { symbol: '2454', reason_code: 'invalidation:revenue' },
+    ]);
+  });
 });

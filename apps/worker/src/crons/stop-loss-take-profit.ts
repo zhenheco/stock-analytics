@@ -384,9 +384,13 @@ export async function runPositionReview(env: Env): Promise<PositionReviewResult>
     const fresh = await filterUndedupedHits(env.DB, row.symbol, hits);
     if (fresh.length === 0) continue;
 
-    await sendInvalidationAlert(env, row, fresh);
-    await recordInvalidationDecisions(env.DB, row.symbol, fresh);
-    alerted += 1;
+    try {
+      await sendInvalidationAlert(env, row, fresh);
+      await recordInvalidationDecisions(env.DB, row.symbol, fresh);
+      alerted += 1;
+    } catch (err) {
+      console.error(`[position-review] alert failed for ${row.symbol}`, err);
+    }
   }
 
   return { triggered: slTp.triggered, alerted };
