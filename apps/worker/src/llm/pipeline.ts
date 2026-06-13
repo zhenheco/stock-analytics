@@ -1,6 +1,6 @@
 import type { Env } from '../env';
 import { runHaikuCleanse } from './haiku-cleanse';
-import { runSonnetAnalysis } from './sonnet-analyze';
+import { runSonnetAnalysis, SONNET_ANALYZE_VERSION } from './sonnet-analyze';
 import type { LearningCase } from './sonnet-analyze';
 
 export interface SignalResult {
@@ -22,6 +22,26 @@ interface PriceRow {
   foreign_buy: number | null;
   trust_buy: number | null;
   dealer_buy: number | null;
+}
+
+interface QuarterlyRow {
+  quarter: string;
+  eps: number | null;
+  gross_margin: number | null;
+  roe_ttm: number | null;
+}
+
+interface MonthlyRow {
+  month: string;
+  revenue_yoy: number | null;
+}
+
+interface ValuationSnapshot {
+  per: number | null;
+  per_percentile_3y: number | null;
+  pbr: number | null;
+  dividend_yield: number | null;
+  dividend_yield_mean_3y: number | null;
 }
 
 interface LearningCaseRow {
@@ -50,6 +70,125 @@ function buildChipsSummary(price: PriceRow): string {
   if (price.trust_buy !== null) parts.push(`投信 ${price.trust_buy > 0 ? '+' : ''}${price.trust_buy}`);
   if (price.dealer_buy !== null) parts.push(`自營 ${price.dealer_buy > 0 ? '+' : ''}${price.dealer_buy}`);
   return parts.length > 0 ? parts.join(', ') : '無籌碼資料';
+}
+
+function pct(ratio: number | null): string {
+  return ratio === null || ratio === undefined ? '—' : `${Math.round(ratio * 100)}%`;
+}
+
+function signedPct(ratio: number | null): string {
+  if (ratio === null || ratio === undefined) return '—';
+  const v = Math.round(ratio * 100);
+  return `${v >= 0 ? '+' : ''}${v}%`;
+}
+
+function num(n: number | null): string {
+  return n === null || n === undefined ? '—' : String(n);
+}
+
+export function buildFundamentalsSnapshot(
+  quarterly: QuarterlyRow[],
+  monthly: MonthlyRow[],
+  valuation: ValuationSnapshot | null,
+): string {
+  if (quarterly.length === 0 && monthly.length === 0 && valuation === null) {
+    return '基本面資料不足';
+  }
+
+  const lines: string[] = [];
+
+  if (quarterly.length > 0) {
+    const eps = quarterly.map((q) => num(q.eps)).join('/');
+    const gm = quarterly.map((q) => pct(q.gross_margin)).join('/');
+    const roe = pct(quarterly[0]!.roe_ttm);
+    lines.push(`近 4 季 EPS: ${eps}；毛利率: ${gm}；ROE(TTM): ${roe}`);
+  } else {
+    lines.push('近 4 季財報資料不足');
+  }
+
+  if (monthly.length > 0) {
+    const yoy = monthly.map((m) => signedPct(m.revenue_yoy)).join('/');
+    lines.push(`近 3 月營收 YoY: ${yoy}`);
+  } else {
+    lines.push('近 3 月營收資料不足');
+  }
+
+  if (valuation !== null) {
+    lines.push(
+      `估值: PER ${num(valuation.per)}（3 年百分位 ${pct(valuation.per_percentile_3y)}）, ` +
+        `PBR ${num(valuation.pbr)}, 殖利率 ${pct(valuation.dividend_yield)}（3 年均 ${pct(valuation.dividend_yield_mean_3y)}）`,
+    );
+  } else {
+    lines.push('估值資料不足');
+  }
+
+  return lines.join('\n');
+}
+
+async function loadFundamentalsSnapshot(env: Env, symbol: string): Promise<string> {
+  const quarterly = await env.DB.prepare(
+    `SELECT quarter, eps, gross_margin, roe_ttm
+       FROM fundamentals_quarterly WHERE symbol = ? ORDER BY quarter DESC LIMIT 4`,
+  )
+    .bind(symbol)
+    .all<QuarterlyRow>();
+
+  const monthly = await env.DB.prepare(
+    `SELECT month, revenue_yoy
+       FROM fundamentals_monthly WHERE symbol = ? ORDER BY month DESC LIMIT 3`,
+  )
+    .bind(symbol)
+    .all<MonthlyRow>();
+
+  const latestVal = await env.DB.prepare(
+    `SELECT per, pbr, dividend_yield
+       FROM valuation_daily WHERE symbol = ? ORDER BY date DESC LIMIT 1`,
+  )
+    .bind(symbol)
+    .first<{ per: number | null; pbr: number | null; dividend_yield: number | null }>();
+
+  let valuation: ValuationSnapshot | null = null;
+  if (latestVal) {
+    const threeYearsAgo = new Date(Date.now() - 3 * 365 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+
+    const perStats = await env.DB.prepare(
+      `SELECT
+         AVG(CASE WHEN per <= ? THEN 1.0 ELSE 0.0 END) AS pct,
+         AVG(dividend_yield) AS dy_mean
+       FROM valuation_daily
+       WHERE symbol = ? AND date >= ? AND per IS NOT NULL`,
+    )
+      .bind(latestVal.per ?? 0, symbol, threeYearsAgo)
+      .first<{ pct: number | null; dy_mean: number | null }>();
+
+    valuation = {
+      per: latestVal.per,
+      per_percentile_3y: perStats?.pct ?? null,
+      pbr: latestVal.pbr,
+      dividend_yield: latestVal.dividend_yield,
+      dividend_yield_mean_3y: perStats?.dy_mean ?? null,
+    };
+  }
+
+  return buildFundamentalsSnapshot(quarterly.results, monthly.results, valuation);
+}
+
+async function ensureSonnetAnalyzeV2PromptVersion(env: Env): Promise<void> {
+  await env.DB
+    .prepare(
+      `INSERT OR IGNORE INTO prompt_versions (version_key, prompt_text, model, params, notes)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      SONNET_ANALYZE_VERSION,
+      'See src/llm/sonnet-analyze.ts buildSonnetPrompt (investor persona v2). Outputs thesis, catalysts[], invalidation_conditions[]; take_profit always null; stop_loss clamped to -10% of entry midpoint.',
+      'deepseek/deepseek-chat',
+      JSON.stringify({ max_tokens: 2048, temperature: 0.3, response_format: 'json_object' }),
+      'Lazy-seeded by LLM pipeline before first v2 Sonnet analysis (slice 6).',
+    )
+    .run();
 }
 
 export async function runLlmPipeline(
@@ -133,6 +272,10 @@ export async function runLlmPipeline(
     lesson: c.lesson ?? '',
   }));
 
+  // 5b. Ensure v2 prompt version is registered + load 基本面快照
+  await ensureSonnetAnalyzeV2PromptVersion(env);
+  const fundamentalsSnapshot = await loadFundamentalsSnapshot(env, symbol);
+
   // 6. Run Sonnet analysis
   const triggeredSignals = signals.map((s) => s.signal_key);
 
@@ -148,6 +291,7 @@ export async function runLlmPipeline(
     triggeredSignals,
     totalScore,
     similarCases,
+    fundamentalsSnapshot,
   );
 
   // 7. Collect evidence_posts (search 7d window for better coverage)
@@ -173,8 +317,9 @@ export async function runLlmPipeline(
   // 8. Write to recommendations table (session passed in by caller)
   await env.DB.prepare(
     `INSERT INTO recommendations (symbol, session, action, star_rating, entry_low, entry_high,
-      take_profit, stop_loss, operation, reasoning, risks, evidence_posts, triggered_signals, total_score)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      take_profit, stop_loss, operation, reasoning, risks, evidence_posts, triggered_signals, total_score,
+      thesis, catalysts, invalidation_conditions)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       symbol,
@@ -183,7 +328,7 @@ export async function runLlmPipeline(
       analysisResult.star_rating,
       analysisResult.entry_low,
       analysisResult.entry_high,
-      analysisResult.take_profit,
+      null,
       analysisResult.stop_loss,
       analysisResult.operation,
       analysisResult.reasoning,
@@ -191,6 +336,9 @@ export async function runLlmPipeline(
       JSON.stringify(evidenceAll),
       JSON.stringify(triggeredSignals),
       totalScore,
+      analysisResult.thesis,
+      JSON.stringify(analysisResult.catalysts),
+      JSON.stringify(analysisResult.invalidation_conditions),
     )
     .run();
 }
