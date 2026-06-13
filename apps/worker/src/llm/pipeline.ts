@@ -153,22 +153,38 @@ async function loadFundamentalsSnapshot(env: Env, symbol: string): Promise<strin
       .toISOString()
       .slice(0, 10);
 
-    const perStats = await env.DB.prepare(
-      `SELECT
-         AVG(CASE WHEN per <= ? THEN 1.0 ELSE 0.0 END) AS pct,
-         AVG(dividend_yield) AS dy_mean
-       FROM valuation_daily
-       WHERE symbol = ? AND date >= ? AND per IS NOT NULL`,
-    )
-      .bind(latestVal.per ?? 0, symbol, threeYearsAgo)
-      .first<{ pct: number | null; dy_mean: number | null }>();
+    let perPercentile: number | null = null;
+    let dividendYieldMean: number | null = null;
+
+    if (latestVal.per !== null && latestVal.per !== undefined) {
+      const perStats = await env.DB.prepare(
+        `SELECT
+           AVG(CASE WHEN per <= ? THEN 1.0 ELSE 0.0 END) AS pct,
+           AVG(dividend_yield) AS dy_mean
+         FROM valuation_daily
+         WHERE symbol = ? AND date >= ? AND per IS NOT NULL`,
+      )
+        .bind(latestVal.per, symbol, threeYearsAgo)
+        .first<{ pct: number | null; dy_mean: number | null }>();
+      perPercentile = perStats?.pct ?? null;
+      dividendYieldMean = perStats?.dy_mean ?? null;
+    } else {
+      const dyStats = await env.DB.prepare(
+        `SELECT AVG(dividend_yield) AS dy_mean
+         FROM valuation_daily
+         WHERE symbol = ? AND date >= ? AND dividend_yield IS NOT NULL`,
+      )
+        .bind(symbol, threeYearsAgo)
+        .first<{ dy_mean: number | null }>();
+      dividendYieldMean = dyStats?.dy_mean ?? null;
+    }
 
     valuation = {
       per: latestVal.per,
-      per_percentile_3y: perStats?.pct ?? null,
+      per_percentile_3y: perPercentile,
       pbr: latestVal.pbr,
       dividend_yield: latestVal.dividend_yield,
-      dividend_yield_mean_3y: perStats?.dy_mean ?? null,
+      dividend_yield_mean_3y: dividendYieldMean,
     };
   }
 

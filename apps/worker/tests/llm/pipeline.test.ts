@@ -34,9 +34,11 @@ function deepseekResponse(content: string): Response {
 
 describe('runLlmPipeline (v2)', () => {
   let originalFetch: typeof globalThis.fetch;
+  let capturedSonnetPrompts: string[];
 
   beforeEach(async () => {
     originalFetch = globalThis.fetch;
+    capturedSonnetPrompts = [];
     await env.DB.exec('DELETE FROM recommendations');
     await env.DB.exec("DELETE FROM watchlist WHERE symbol = '2330'");
     await env.DB.exec("DELETE FROM price_daily WHERE symbol = '2330'");
@@ -62,7 +64,11 @@ describe('runLlmPipeline (v2)', () => {
 
     globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = (init?.body as string) ?? '';
-      if (body.includes('你是專業投資人')) return deepseekResponse(ANALYSIS_JSON);
+      if (body.includes('你是專業投資人')) {
+        const payload = JSON.parse(body) as { messages: Array<{ content: string }> };
+        capturedSonnetPrompts.push(payload.messages[1]!.content);
+        return deepseekResponse(ANALYSIS_JSON);
+      }
       return deepseekResponse(CLEANSE_JSON);
     };
   });
@@ -107,5 +113,21 @@ describe('runLlmPipeline (v2)', () => {
       .first<{ version_key: string; model: string }>();
     expect(pv?.version_key).toBe('sonnet_analyze_v2');
     expect(pv?.model).toBe('deepseek/deepseek-chat');
+  });
+
+  it('marks PER percentile unavailable when latest PER is null', async () => {
+    await env.DB.prepare(
+      `INSERT INTO valuation_daily (symbol, date, per, pbr, dividend_yield)
+       VALUES ('2330', '2025-10-01', NULL, 2.1, 0.03)`,
+    ).run();
+    await env.DB.prepare(
+      `INSERT INTO valuation_daily (symbol, date, per, pbr, dividend_yield)
+       VALUES ('2330', '2025-09-30', 8, 2.0, 0.02)`,
+    ).run();
+
+    await runLlmPipeline(env, '2330', [], 3.5, 'pre_market');
+
+    expect(capturedSonnetPrompts).toHaveLength(1);
+    expect(capturedSonnetPrompts[0]).toContain('估值: PER —（3 年百分位 —）');
   });
 });
