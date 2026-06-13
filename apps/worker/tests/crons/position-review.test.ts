@@ -522,3 +522,106 @@ describe('runPositionReview - 7-day dedupe per symbol and rule', () => {
     expect(grossMarginCount?.c).toBe(1);
   });
 });
+
+describe('runPositionReview - eligibility and multi-rule card', () => {
+  beforeEach(async () => {
+    await applyAllMigrations(env.DB);
+    vi.restoreAllMocks();
+    await resetTables();
+    (env as unknown as { DISCORD_WEBHOOK_URL: string }).DISCORD_WEBHOOK_URL = WEBHOOK;
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('reviews a watchlisted symbol whose latest recommendation is buy', async () => {
+    await addUniverse('2454', '聯發科');
+    await env.DB
+      .prepare(`INSERT INTO watchlist (symbol, name) VALUES (?, ?)`)
+      .bind('2454', '聯發科')
+      .run();
+    await seedThesis('2454', '5G 與 AI 邊緣運算');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2454', '2026-04', -0.05),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2454', '2026-05', -0.08),
+    ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not review a watchlisted symbol whose latest recommendation is not buy', async () => {
+    await addUniverse('2454', '聯發科');
+    await env.DB
+      .prepare(`INSERT INTO watchlist (symbol, name) VALUES (?, ?)`)
+      .bind('2454', '聯發科')
+      .run();
+    await env.DB
+      .prepare(
+        `INSERT INTO recommendations (symbol, session, action, star_rating)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .bind('2454', 'pre_market', 'hold', 3)
+      .run();
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2454', '2026-04', -0.05),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2454', '2026-05', -0.08),
+    ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('emits one card and one decision_log row per rule when two rules hit', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-04', -0.02),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-05', -0.1),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q3', 0.55),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q4', 0.52),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-Q1', 0.49),
+    ]);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const ruleCodes = await env.DB
+      .prepare(`SELECT reason_code FROM decision_log WHERE symbol = ? ORDER BY reason_code`)
+      .bind('2330')
+      .all<{ reason_code: string }>();
+    expect(ruleCodes.results.map((row) => row.reason_code)).toEqual([
+      'invalidation:gross_margin',
+      'invalidation:revenue',
+    ]);
+    const card = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}')) as {
+      embeds: Array<{ fields: Array<{ name: string }> }>;
+    };
+    const ruleFields = card.embeds[0]!.fields.filter((field) => field.name.startsWith('失效規則'));
+    expect(ruleFields).toHaveLength(2);
+  });
+});
