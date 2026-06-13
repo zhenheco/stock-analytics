@@ -59,6 +59,16 @@ function actionColor(action: string): number {
   }
 }
 
+function parseJsonArray<T>(raw: string | null): T[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 function buildEmbed(
   rec: RecommendationRow,
   name: string,
@@ -67,19 +77,15 @@ function buildEmbed(
   const filledStars = '\u2605'.repeat(Math.min(stars, 5));
   const emptyStars = '\u2606'.repeat(Math.max(5 - stars, 0));
 
-  const risks: string[] = rec.risks ? (JSON.parse(rec.risks) as string[]) : [];
-  const evidencePosts: EvidencePost[] = rec.evidence_posts
-    ? (JSON.parse(rec.evidence_posts) as EvidencePost[])
-    : [];
+  const risks = parseJsonArray<string>(rec.risks);
+  const evidencePosts = parseJsonArray<EvidencePost>(rec.evidence_posts);
 
   const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
   const isV2 = rec.thesis !== null && rec.thesis !== undefined;
 
   if (isV2) {
-    const catalysts: string[] = rec.catalysts ? (JSON.parse(rec.catalysts) as string[]) : [];
-    const invalidations: string[] = rec.invalidation_conditions
-      ? (JSON.parse(rec.invalidation_conditions) as string[])
-      : [];
+    const catalysts = parseJsonArray<string>(rec.catalysts);
+    const invalidations = parseJsonArray<string>(rec.invalidation_conditions);
 
     fields.push({ name: '投資論點', value: rec.thesis!.slice(0, 1000) });
     fields.push({

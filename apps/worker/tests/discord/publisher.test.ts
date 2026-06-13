@@ -255,4 +255,53 @@ describe('publishRecommendations', () => {
     ).first<{ discord_message_id: string | null }>();
     expect(row?.discord_message_id).toBeNull();
   });
+
+  it('continues publishing when a v2 JSON list field is malformed', async () => {
+    await env.DB.prepare(
+      `INSERT INTO recommendations (id, symbol, session, action, star_rating, entry_low, entry_high,
+        stop_loss, operation, reasoning, risks, evidence_posts, triggered_signals, total_score,
+        thesis, catalysts, invalidation_conditions, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    )
+      .bind(
+        103, '2330', 'pre_market', 'buy', 4, 800, 820,
+        760, '分批買進', '看好', '[]', '[]', '[]', 3.5,
+        'AI 需求帶動成長', '{bad json', '["月營收 YoY 轉負"]',
+      )
+      .run();
+
+    await env.DB.prepare(
+      `INSERT INTO recommendations (id, symbol, session, action, star_rating, entry_low, entry_high,
+        stop_loss, operation, reasoning, risks, evidence_posts, triggered_signals, total_score,
+        thesis, catalysts, invalidation_conditions, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    )
+      .bind(
+        104, '2454', 'pre_market', 'buy', 4, 1000, 1020,
+        950, '分批買進', '看好', '[]', '[]', '[]', 3.5,
+        'ASIC 需求帶動成長', '["新案量產"]', '["毛利率下滑"]',
+      )
+      .run();
+
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      capturedRequests.push({ url, body: (init?.body as string) ?? '' });
+      return new Response(JSON.stringify({ id: `discord-msg-${capturedRequests.length}` }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    await publishRecommendations(env, 'pre_market');
+
+    expect(capturedRequests).toHaveLength(2);
+    const rows = await env.DB.prepare(
+      `SELECT id, discord_message_id FROM recommendations
+       WHERE id IN (103, 104) ORDER BY id`,
+    ).all<{ id: number; discord_message_id: string | null }>();
+    expect(rows.results).toEqual([
+      { id: 103, discord_message_id: 'discord-msg-1' },
+      { id: 104, discord_message_id: 'discord-msg-2' },
+    ]);
+  });
 });
