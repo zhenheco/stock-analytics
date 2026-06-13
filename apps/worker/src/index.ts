@@ -95,7 +95,7 @@ export default {
     }
 
     // 12:00 UTC Sunday = 20:00 TPE — weight review
-    if (event.cron === '0 12 * * 0') {
+    if (event.cron === '0 12 * * SUN') {
       ctx.waitUntil(runWeightReview(env));
     }
 
