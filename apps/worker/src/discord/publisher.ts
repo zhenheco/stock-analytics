@@ -88,7 +88,7 @@ function buildEmbed(
   const evidencePosts = parseJsonArray<EvidencePost>(rec.evidence_posts);
 
   const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
-  const isV2 = rec.thesis !== null && rec.thesis !== undefined;
+  const isV2 = rec.thesis !== null && rec.thesis !== undefined && rec.thesis.trim().length > 0;
 
   if (isV2) {
     const catalysts = parseJsonArray<string>(rec.catalysts);
