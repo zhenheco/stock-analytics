@@ -284,11 +284,26 @@ async function evaluateInvalidationRules(db: D1Database, symbol: string): Promis
 }
 
 async function filterUndedupedHits(
-  _db: D1Database,
-  _symbol: string,
+  db: D1Database,
+  symbol: string,
   hits: RuleHit[],
 ): Promise<RuleHit[]> {
-  return hits;
+  const fresh: RuleHit[] = [];
+  for (const hit of hits) {
+    const recent = await db
+      .prepare(
+        `SELECT 1 FROM decision_log
+          WHERE symbol = ?
+            AND action = 'invalidation_alert'
+            AND reason_code = ?
+            AND created_at > datetime('now', '-7 days')
+          LIMIT 1`,
+      )
+      .bind(symbol, `invalidation:${hit.rule}`)
+      .first<{ '1': number }>();
+    if (!recent) fresh.push(hit);
+  }
+  return fresh;
 }
 
 async function sendInvalidationAlert(

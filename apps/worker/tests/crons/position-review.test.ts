@@ -97,6 +97,16 @@ async function seedValuationSeries(symbol: string, pers: number[], endDate: stri
   }
 }
 
+async function seedPriorAlert(symbol: string, rule: string, createdAt: string) {
+  await env.DB
+    .prepare(
+      `INSERT INTO decision_log (symbol, action, reason_code, reason_text, actor, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(symbol, 'invalidation_alert', `invalidation:${rule}`, 'prior', 'cron', createdAt)
+    .run();
+}
+
 describe('runPositionReview - hard SL/TP behavior unchanged', () => {
   beforeEach(async () => {
     await applyAllMigrations(env.DB);
@@ -416,5 +426,99 @@ describe('runPositionReview - Rule C PER above own 3-year 90th percentile', () =
 
     expect(result.alerted).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('runPositionReview - 7-day dedupe per symbol and rule', () => {
+  beforeEach(async () => {
+    await applyAllMigrations(env.DB);
+    vi.restoreAllMocks();
+    await resetTables();
+    (env as unknown as { DISCORD_WEBHOOK_URL: string }).DISCORD_WEBHOOK_URL = WEBHOOK;
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  async function seedRevenueHit() {
+    await seedHeldPosition('2330', '台積電');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-04', -0.02),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_monthly (symbol, month, revenue_yoy) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-05', -0.1),
+    ]);
+  }
+
+  it('suppresses a repeat revenue alert when a prior one is 3 days old', async () => {
+    await seedRevenueHit();
+    const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000)
+      .toISOString()
+      .replace('T', ' ')
+      .slice(0, 19);
+    await seedPriorAlert('2330', 'revenue', threeDaysAgo);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const count = await env.DB
+      .prepare(`SELECT COUNT(*) AS c FROM decision_log WHERE symbol = ? AND reason_code = ?`)
+      .bind('2330', 'invalidation:revenue')
+      .first<{ c: number }>();
+    expect(count?.c).toBe(1);
+  });
+
+  it('re-alerts when the prior revenue alert is 8 days old', async () => {
+    await seedRevenueHit();
+    const eightDaysAgo = new Date(Date.now() - 8 * 86_400_000)
+      .toISOString()
+      .replace('T', ' ')
+      .slice(0, 19);
+    await seedPriorAlert('2330', 'revenue', eightDaysAgo);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const count = await env.DB
+      .prepare(`SELECT COUNT(*) AS c FROM decision_log WHERE symbol = ? AND reason_code = ?`)
+      .bind('2330', 'invalidation:revenue')
+      .first<{ c: number }>();
+    expect(count?.c).toBe(2);
+  });
+
+  it('does not let a prior revenue alert suppress a fresh gross-margin hit', async () => {
+    await seedHeldPosition('2330', '台積電');
+    await env.DB.batch([
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q3', 0.55),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2025-Q4', 0.52),
+      env.DB
+        .prepare(`INSERT INTO fundamentals_quarterly (symbol, quarter, gross_margin) VALUES (?, ?, ?)`)
+        .bind('2330', '2026-Q1', 0.49),
+    ]);
+    const oneDayAgo = new Date(Date.now() - 86_400_000)
+      .toISOString()
+      .replace('T', ' ')
+      .slice(0, 19);
+    await seedPriorAlert('2330', 'revenue', oneDayAgo);
+    const fetchMock = mockFetchOk();
+
+    const result = await runPositionReview(env);
+
+    expect(result.alerted).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const grossMarginCount = await env.DB
+      .prepare(`SELECT COUNT(*) AS c FROM decision_log WHERE reason_code = ?`)
+      .bind('invalidation:gross_margin')
+      .first<{ c: number }>();
+    expect(grossMarginCount?.c).toBe(1);
   });
 });
