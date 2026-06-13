@@ -14,6 +14,9 @@ interface RecommendationRow {
   risks: string | null;
   evidence_posts: string | null;
   triggered_signals: string | null;
+  thesis: string | null;
+  catalysts: string | null;
+  invalidation_conditions: string | null;
 }
 
 interface WatchlistRow {
@@ -49,6 +52,7 @@ function actionColor(action: string): number {
     case 'buy':
       return 0x00ff00;
     case 'sell':
+    case 'reduce':
       return 0xff0000;
     default:
       return 0xffaa00;
@@ -68,33 +72,63 @@ function buildEmbed(
     ? (JSON.parse(rec.evidence_posts) as EvidencePost[])
     : [];
 
-  const hasPriceTarget = rec.action === 'buy' || rec.action === 'sell';
-
   const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
+  const isV2 = rec.thesis !== null && rec.thesis !== undefined;
 
-  if (hasPriceTarget) {
-    fields.push(
-      {
-        name: '建議區間',
-        value: `${rec.entry_low ?? '—'} ~ ${rec.entry_high ?? '—'}`,
-        inline: true,
-      },
-      { name: '停利', value: `${rec.take_profit ?? '—'}`, inline: true },
-      { name: '停損', value: `${rec.stop_loss ?? '—'}`, inline: true },
-    );
-  }
+  if (isV2) {
+    const catalysts: string[] = rec.catalysts ? (JSON.parse(rec.catalysts) as string[]) : [];
+    const invalidations: string[] = rec.invalidation_conditions
+      ? (JSON.parse(rec.invalidation_conditions) as string[])
+      : [];
 
-  if (rec.operation) {
-    fields.push({ name: '操作方式', value: rec.operation });
-  }
+    fields.push({ name: '投資論點', value: rec.thesis!.slice(0, 1000) });
+    fields.push({
+      name: '催化劑',
+      value: catalysts.length > 0 ? catalysts.map((c) => `• ${c}`).join('\n') : '—',
+    });
+    fields.push({
+      name: '買進區間',
+      value: `${rec.entry_low ?? '—'} ~ ${rec.entry_high ?? '—'}`,
+      inline: true,
+    });
+    fields.push({ name: '停損', value: `${rec.stop_loss ?? '—'}`, inline: true });
+    fields.push({
+      name: '失效條件',
+      value: invalidations.length > 0 ? invalidations.map((c) => `• ${c}`).join('\n') : '—',
+    });
+    if (rec.operation) {
+      fields.push({ name: '操作方式', value: rec.operation });
+    }
+    if (risks.length > 0) {
+      fields.push({ name: '風險', value: risks.join('\n') });
+    }
+  } else {
+    const hasPriceTarget = rec.action === 'buy' || rec.action === 'sell';
 
-  fields.push({
-    name: '專家分析',
-    value: rec.reasoning ? rec.reasoning.slice(0, 300) : '分析資料不足',
-  });
+    if (hasPriceTarget) {
+      fields.push(
+        {
+          name: '建議區間',
+          value: `${rec.entry_low ?? '—'} ~ ${rec.entry_high ?? '—'}`,
+          inline: true,
+        },
+        { name: '停利', value: `${rec.take_profit ?? '—'}`, inline: true },
+        { name: '停損', value: `${rec.stop_loss ?? '—'}`, inline: true },
+      );
+    }
 
-  if (risks.length > 0) {
-    fields.push({ name: '風險', value: risks.join('\n') });
+    if (rec.operation) {
+      fields.push({ name: '操作方式', value: rec.operation });
+    }
+
+    fields.push({
+      name: '專家分析',
+      value: rec.reasoning ? rec.reasoning.slice(0, 300) : '分析資料不足',
+    });
+
+    if (risks.length > 0) {
+      fields.push({ name: '風險', value: risks.join('\n') });
+    }
   }
 
   fields.push({
@@ -148,7 +182,8 @@ export async function publishRecommendations(
   const recs = await env.DB.prepare(
     `SELECT id, symbol, action, star_rating, entry_low, entry_high,
             take_profit, stop_loss, operation, reasoning, risks,
-            evidence_posts, triggered_signals
+            evidence_posts, triggered_signals,
+            thesis, catalysts, invalidation_conditions
      FROM recommendations
      WHERE session = ? AND created_at > ? AND discord_message_id IS NULL
      ORDER BY star_rating DESC`,

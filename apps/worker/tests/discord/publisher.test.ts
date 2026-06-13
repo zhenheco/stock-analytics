@@ -10,7 +10,7 @@ const MOCK_REC: RecommendationRow = {
   star_rating: 4,
   entry_low: 800,
   entry_high: 820,
-  take_profit: 900,
+  take_profit: null,
   stop_loss: 760,
   operation: '分批買進',
   reasoning: '技術面多頭排列，籌碼面法人持續買超，AI 需求持續成長帶動營收',
@@ -20,11 +20,22 @@ const MOCK_REC: RecommendationRow = {
     { source: 'cnyes', url: 'https://cnyes.com/1' },
   ]),
   triggered_signals: JSON.stringify(['macd_golden_cross', 'foreign_buy_3d']),
+  thesis: 'AI 長期需求帶動三年營收能見度，現價估值合理，值得長期持有。',
+  catalysts: JSON.stringify(['CoWoS 擴產', '法人連續買超']),
+  invalidation_conditions: JSON.stringify(['月營收 YoY 連 2 月轉負', '毛利率連 2 季下滑']),
+};
+
+const LEGACY_REC: RecommendationRow = {
+  ...MOCK_REC,
+  take_profit: 900,
+  thesis: null,
+  catalysts: null,
+  invalidation_conditions: null,
 };
 
 describe('buildEmbed', () => {
   it('builds correct Discord embed structure', () => {
-    const payload = buildEmbed(MOCK_REC, '台積電') as {
+    const payload = buildEmbed(LEGACY_REC, '台積電') as {
       embeds: Array<{
         title: string;
         color: number;
@@ -93,7 +104,7 @@ describe('buildEmbed', () => {
 
   it('hides price fields for watch action', () => {
     const watchRec: RecommendationRow = {
-      ...MOCK_REC,
+      ...LEGACY_REC,
       action: 'watch',
       entry_low: null,
       entry_high: null,
@@ -118,6 +129,40 @@ describe('buildEmbed', () => {
 
     const evidenceField = payload.embeds[0]!.fields.find((f) => f.name === '參考來源')!;
     expect(evidenceField.value).toBe('暫無相關資料');
+  });
+});
+
+describe('buildEmbed v2 thesis card', () => {
+  it('renders thesis-style card when thesis present', () => {
+    const payload = buildEmbed(MOCK_REC, '台積電') as {
+      embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
+    };
+    const fields = payload.embeds[0]!.fields;
+    const names = fields.map((f) => f.name);
+    expect(names).toContain('投資論點');
+    expect(names).toContain('催化劑');
+    expect(names).toContain('買進區間');
+    expect(names).toContain('失效條件');
+    expect(names).toContain('停損');
+    expect(names).not.toContain('停利');
+
+    expect(fields.find((f) => f.name === '投資論點')!.value).toContain('AI 長期需求');
+    expect(fields.find((f) => f.name === '催化劑')!.value).toContain('CoWoS 擴產');
+    expect(fields.find((f) => f.name === '買進區間')!.value).toBe('800 ~ 820');
+    expect(fields.find((f) => f.name === '失效條件')!.value).toContain('月營收 YoY 連 2 月轉負');
+    expect(fields.find((f) => f.name === '停損')!.value).toBe('760');
+  });
+
+  it('renders legacy card when thesis is null', () => {
+    const payload = buildEmbed(LEGACY_REC, '台積電') as {
+      embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
+    };
+    const names = payload.embeds[0]!.fields.map((f) => f.name);
+    expect(names).toContain('建議區間');
+    expect(names).toContain('停利');
+    expect(names).toContain('停損');
+    expect(names).not.toContain('投資論點');
+    expect(names).not.toContain('催化劑');
   });
 });
 
