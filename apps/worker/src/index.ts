@@ -9,7 +9,43 @@ import { runSimulationEngine } from './simulation/engine';
 import { runWeightReview } from './review/engine';
 import { runRefreshUniverse } from './crons/refresh-universe';
 import { expirePendingCandidates } from './crons/expire-pending';
-import { runStopLossTakeProfit } from './crons/stop-loss-take-profit';
+import { runPositionReview } from './crons/stop-loss-take-profit';
+import { runFundamentalsRefresh } from './crons/fundamentals-refresh';
+
+type LlmSession = 'pre_market' | 'post_market';
+
+interface LlmLoopDeps {
+  runSignalEngine: typeof runSignalEngine;
+  runLlmPipeline: typeof runLlmPipeline;
+}
+
+export async function runLlmForSignalCandidates(
+  env: Env,
+  session: LlmSession,
+  deps: LlmLoopDeps = { runSignalEngine, runLlmPipeline },
+): Promise<void> {
+  const candidates = await deps.runSignalEngine(env, session);
+  for (const symbol of candidates) {
+    const signals = await env.DB.prepare(
+      `SELECT signal_key, raw_value, weighted_value FROM signals
+       WHERE symbol = ? AND run_at > datetime('now', '-1 hour')`,
+    ).bind(symbol).all();
+    const totalScore = signals.results.reduce(
+      (sum, s) => sum + (s.weighted_value as number), 0,
+    );
+    try {
+      await deps.runLlmPipeline(
+        env,
+        symbol,
+        signals.results as Array<{signal_key: string; raw_value: number; weighted_value: number}>,
+        totalScore,
+        session,
+      );
+    } catch (err) {
+      console.error('[llm-pipeline] failed for', symbol, err);
+    }
+  }
+}
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -26,19 +62,7 @@ export default {
 
     // 00:00 UTC = 08:00 TPE — signal engine + LLM analysis
     if (event.cron === '0 0 * * *') {
-      ctx.waitUntil((async () => {
-        const candidates = await runSignalEngine(env, 'pre_market');
-        for (const symbol of candidates) {
-          const signals = await env.DB.prepare(
-            `SELECT signal_key, raw_value, weighted_value FROM signals
-             WHERE symbol = ? AND run_at > datetime('now', '-1 hour')`,
-          ).bind(symbol).all();
-          const totalScore = signals.results.reduce(
-            (sum, s) => sum + (s.weighted_value as number), 0,
-          );
-          await runLlmPipeline(env, symbol, signals.results as Array<{signal_key: string; raw_value: number; weighted_value: number}>, totalScore, 'pre_market');
-        }
-      })());
+      ctx.waitUntil(runLlmForSignalCandidates(env, 'pre_market'));
     }
 
     // 00:25 UTC = 08:25 TPE — Discord pre-market publish
@@ -53,19 +77,7 @@ export default {
 
     // 06:00 UTC = 14:00 TPE — post-market signal + LLM
     if (event.cron === '0 6 * * 1-5') {
-      ctx.waitUntil((async () => {
-        const candidates = await runSignalEngine(env, 'post_market');
-        for (const symbol of candidates) {
-          const signals = await env.DB.prepare(
-            `SELECT signal_key, raw_value, weighted_value FROM signals
-             WHERE symbol = ? AND run_at > datetime('now', '-1 hour')`,
-          ).bind(symbol).all();
-          const totalScore = signals.results.reduce(
-            (sum, s) => sum + (s.weighted_value as number), 0,
-          );
-          await runLlmPipeline(env, symbol, signals.results as Array<{signal_key: string; raw_value: number; weighted_value: number}>, totalScore, 'post_market');
-        }
-      })());
+      ctx.waitUntil(runLlmForSignalCandidates(env, 'post_market'));
     }
 
     // 06:35 UTC = 14:35 TPE — Discord post-market publish
@@ -83,13 +95,18 @@ export default {
       ctx.waitUntil(expirePendingCandidates(env));
     }
 
-    // 06:45 UTC = 14:45 TPE — paper stop-loss / take-profit daily-close check
+    // 06:45 UTC = 14:45 TPE — 持倉論點監控（硬停損/停利 + 三條失效規則警示）
     if (event.cron === '45 6 * * 1-5') {
-      ctx.waitUntil(runStopLossTakeProfit(env));
+      ctx.waitUntil(runPositionReview(env));
+    }
+
+    // 05:50 UTC = 13:50 TPE — watchlist fundamentals refresh
+    if (event.cron === '50 5 * * 1-5') {
+      ctx.waitUntil(runFundamentalsRefresh(env));
     }
 
     // 12:00 UTC Sunday = 20:00 TPE — weight review
-    if (event.cron === '0 12 * * 0') {
+    if (event.cron === '0 12 * * SUN') {
       ctx.waitUntil(runWeightReview(env));
     }
 

@@ -30,6 +30,7 @@ interface CandidateRow {
   theme_tag: string | null;
   top_clusters: string | null;
   top_factors: string | null;
+  fundamental_note: string | null;
 }
 
 interface ClusterRow {
@@ -57,6 +58,7 @@ interface NamedAddCandidate extends ScoredCandidate {
   candidateId: number;
   name: string;
   clusterTitles: string[];
+  fundamentalNote: string | null;
 }
 
 interface NamedRemoveEntry extends WatchlistEntry {
@@ -202,16 +204,20 @@ function buildAddCandidatePayload(candidate: NamedAddCandidate): Record<string, 
   const topEvents = candidate.clusterTitles.length > 0
     ? candidate.clusterTitles.join(' / ')
     : '無';
+  const lines = [
+    `總分：${candidate.totalScore.toFixed(2)}`,
+    `主題：${topFactors}`,
+    `📰 相關事件：${topEvents}`,
+  ];
+  if (candidate.fundamentalNote) {
+    lines.push(`基本面：${candidate.fundamentalNote}`);
+  }
 
   return {
     embeds: [
       {
         title: `➕ 建議加入 ${candidate.symbol} ${candidate.name}`,
-        description: [
-          `總分：${candidate.totalScore.toFixed(2)}`,
-          `主題：${topFactors}`,
-          `📰 相關事件：${topEvents}`,
-        ].join('\n'),
+        description: lines.join('\n'),
         color: 0x2ecc71,
         footer: { text: DISCORD_REPLY_DISCLAIMER },
         timestamp: new Date().toISOString(),
@@ -487,7 +493,8 @@ export async function publishCandidateDigest(env: Env): Promise<DigestResponse> 
          c.liquidity_score,
          c.theme_tag,
          c.top_clusters,
-         c.top_factors
+         c.top_factors,
+         c.fundamental_note
        FROM candidates c
        LEFT JOIN universe u ON u.symbol = c.symbol
        WHERE c.run_date = ?
@@ -592,6 +599,7 @@ export async function publishCandidateDigest(env: Env): Promise<DigestResponse> 
       ...candidate,
       candidateId: row.id,
       name: row?.name ?? candidate.symbol,
+      fundamentalNote: row.fundamental_note,
       clusterTitles: candidate.topClusters
         .map((clusterId) => clusterTitleMap.get(clusterId))
         .filter((title): title is string => typeof title === 'string'),
