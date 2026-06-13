@@ -73,7 +73,12 @@ function parseJsonArray<T>(raw: string | null): T[] {
 
 function truncateFieldValue(value: string): string {
   if (value.length <= DISCORD_FIELD_VALUE_LIMIT) return value;
-  return `${value.slice(0, DISCORD_FIELD_VALUE_LIMIT - 1)}…`;
+  const ellipsis = '…';
+  const chars = Array.from(value).slice(0, DISCORD_FIELD_VALUE_LIMIT - ellipsis.length);
+  while (`${chars.join('')}${ellipsis}`.length > DISCORD_FIELD_VALUE_LIMIT) {
+    chars.pop();
+  }
+  return `${chars.join('')}${ellipsis}`;
 }
 
 function buildEmbed(

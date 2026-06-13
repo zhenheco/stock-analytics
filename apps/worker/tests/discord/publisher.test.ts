@@ -33,6 +33,20 @@ const LEGACY_REC: RecommendationRow = {
   invalidation_conditions: null,
 };
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 describe('buildEmbed', () => {
   it('builds correct Discord embed structure', () => {
     const payload = buildEmbed(LEGACY_REC, '台積電') as {
@@ -196,6 +210,33 @@ describe('buildEmbed v2 thesis card', () => {
       expect(value.length).toBeLessThanOrEqual(1024);
       expect(value.endsWith('…')).toBe(true);
     }
+  });
+
+  it('does not leave a lone surrogate when an emoji straddles the field limit', () => {
+    const longText = `${'a'.repeat(1022)}😀x`;
+    const payload = buildEmbed({ ...MOCK_REC, thesis: longText }, '台積電') as {
+      embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
+    };
+
+    const value = payload.embeds[0]!.fields.find((f) => f.name === '投資論點')!.value;
+    expect(value).toBe([...value].join(''));
+    expect(hasLoneSurrogate(value)).toBe(false);
+    expect(value.length).toBeLessThanOrEqual(1024);
+    expect(value.endsWith('…')).toBe(true);
+  });
+
+  it('keeps emoji field truncation within the Discord limit without broken pairs', () => {
+    const longText = '😀'.repeat(600);
+    const payload = buildEmbed({ ...MOCK_REC, thesis: longText }, '台積電') as {
+      embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
+    };
+
+    const value = payload.embeds[0]!.fields.find((f) => f.name === '投資論點')!.value;
+    expect(value.length).toBeLessThanOrEqual(1024);
+    expect(hasLoneSurrogate(value)).toBe(false);
+    expect([...value].every((char) => char.codePointAt(0) !== undefined)).toBe(true);
+    expect(JSON.parse(JSON.stringify(value))).toBe(value);
+    expect(value.endsWith('…')).toBe(true);
   });
 });
 
