@@ -46,3 +46,11 @@ admin auth `===` 非 timing-safe（CF Workers 網路延遲掩蓋，內部端點�
 haiku-cleanse LIKE「SQL injection」（實為 `.bind()` 參數）、db.batch 未 chunk（已 cap 50 < 100）、publisher parseJsonArray（已 try-catch 守）、onDemand fetch 未 try-catch（fetchers 已回 FetchResult 不 throw）、two-stage 順序、position rules（皆正確，僅 reviewer line 號造假）、freshness note 硬編（per-spec）、backfill CSRF（bearer 不適用）。
 
 **Reviewer 注記**：多個 reviewer 引用超出檔案行數的造假 line 號；verifier 已用真實行號確認邏輯。問題實質成立，但勿信報告中的精確行號。
+
+---
+
+## Update 2026-06-13 — findings 全修復
+
+
+
+5 類 actionable findings 全修（commits 8fc640b/b007139/95cddb7/564abee/5cb9cd2），TDD + 對抗式 verify 全過，587 tests 綠。PR 乾淨可合併。
