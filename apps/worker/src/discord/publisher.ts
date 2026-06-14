@@ -38,13 +38,15 @@ const BIDI_CONTROL_CHARS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 function actionLabel(action: string): string {
   switch (action) {
     case 'buy':
-      return 'buy';
+      return '買進';
     case 'sell':
-      return 'sell';
+      return '賣出';
     case 'hold':
-      return 'hold';
+      return '持有';
     case 'watch':
-      return 'watch';
+      return '觀望';
+    case 'reduce':
+      return '減碼';
     default:
       return action;
   }

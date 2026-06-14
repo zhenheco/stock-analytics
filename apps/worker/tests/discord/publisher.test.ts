@@ -66,7 +66,7 @@ describe('buildEmbed', () => {
     const embed = payload.embeds[0]!;
     expect(embed.title).toContain('2330');
     expect(embed.title).toContain('台積電');
-    expect(embed.title).toContain('buy');
+    expect(embed.title).toContain('買進訊號');
     expect(embed.color).toBe(0x00ff00); // buy = green
 
     // Check fields — buy action shows price targets
@@ -147,6 +147,19 @@ describe('buildEmbed', () => {
 });
 
 describe('buildEmbed v2 thesis card', () => {
+  it('renders Chinese action labels in v2 embed titles', () => {
+    const buyPayload = buildEmbed(MOCK_REC, '緯穎') as {
+      embeds: Array<{ title: string }>;
+    };
+    expect(buyPayload.embeds[0]!.title).toContain('買進訊號');
+    expect(buyPayload.embeds[0]!.title).not.toContain('buy訊號');
+
+    const reducePayload = buildEmbed({ ...MOCK_REC, action: 'reduce' }, '緯穎') as {
+      embeds: Array<{ title: string }>;
+    };
+    expect(reducePayload.embeds[0]!.title).toContain('減碼訊號');
+  });
+
   it('renders thesis-style card when thesis present', () => {
     const payload = buildEmbed(MOCK_REC, '台積電') as {
       embeds: Array<{ fields: Array<{ name: string; value: string }> }>;
