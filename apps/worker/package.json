@@ -5,14 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "v15:review": "node scripts/v15-review-report.mjs",
     "usage:report": "node scripts/usage-report.mjs",
-    "db:migrate:local": "wrangler d1 migrations apply stock-analytics --local",
-    "db:migrate:remote": "wrangler d1 migrations apply stock-analytics --remote"
+    "db:migrate:local": "wrangler d1 migrations apply stock-analytics --local"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "~0.12.0",

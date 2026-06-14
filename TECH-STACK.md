@@ -8,10 +8,8 @@
   - Region: APAC
   - CF Account: `Acejou27@gmail.com's Account` (id `f9916b95d011e8ad2a3fe10883053b0f`)
 - **Queues**: scraper-queue, analysis-queue, llm-queue (待 Task 5+ 建立)
-- **Scheduled tasks**: Workers Cron Triggers
-  - `0 22 * * *` (UTC) = 06:00 TPE → morning fetch
-  - `35 5 * * 1-5` (UTC weekdays) = 13:35 TPE → after-market fetch
-- **Deploy command**: `cd apps/worker && pnpm deploy`（即 `wrangler deploy`）
+- **Scheduled tasks**: ~~Workers Cron Triggers~~ 已隨 prod Worker 下架（2026-06-14）。`scheduled()` handler code 仍在 `src/index.ts`，但無 `wrangler.toml` triggers，不再執行。
+- **Deploy**: 已下架（2026-06-14）。prod Worker `stock-analytics` 已 `wrangler delete`，repo 移除 `wrangler.toml` + deploy/remote-migrate scripts。專案歸檔，不再部署。
 - **Git email**: `acejou27@gmail.com`
 
 ## Language & Tooling
@@ -28,7 +26,7 @@ Stored via `printf "%s" "$VAR" | npx wrangler secret put NAME`（防 `\n` 污染
 - `FINMIND_TOKEN` — FinMind 台股價格+籌碼
 - `FINNHUB_KEY` — US company news
 - `ALPHAVANTAGE_KEY` — news sentiment (free tier 25/day)
-- `DISCORD_BOT_TOKEN` / `DISCORD_WEBHOOK_URL` / `DISCORD_PUBLIC_KEY` / `DISCORD_CHANNEL_ID`
+- ~~`DISCORD_*`~~ — 已移除（2026-06-14，Discord secret config 下架；`src/discord/` code 保留供參考）
 - `ANTHROPIC_API_KEY` — Claude (Haiku 清洗 + Sonnet 分析)
 - `INGEST_WEBHOOK_TOKEN` — HMAC-SHA256 shared secret for `/ingest/social`（暫留：scrapers 已下架，endpoint 保留供未來 ingestion 重建）
 
@@ -61,7 +59,7 @@ stock-analytics/
 │   │   ├── env.ts (Env interface)
 │   │   └── lib/auth.ts (HMAC-SHA256 sign/verify)
 │   ├── tests/lib/auth.test.ts (4 passing)
-│   ├── package.json, tsconfig.json, wrangler.toml
+│   ├── package.json, tsconfig.json  # wrangler.toml 已於 2026-06-14 移除
 │   └── vitest.config.ts (⚠️ 搬路徑後需改回 defineWorkersConfig)
 ├── package.json, pnpm-workspace.yaml, tsconfig.base.json
 ├── .env.example, .gitignore
