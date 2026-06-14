@@ -2,11 +2,9 @@
 
 ## Platform
 - **Runtime**: Cloudflare Workers Pro (user 已付費)
-- **DB**: Cloudflare D1 (SQLite)
-  - Database UUID: `f50bffcf-bf70-45ce-a2d5-5c5b0448ebe1`
-  - Name: `stock-analytics`
-  - Region: APAC
-  - CF Account: `Acejou27@gmail.com's Account` (id `f9916b95d011e8ad2a3fe10883053b0f`)
+- **DB**: ~~Cloudflare D1 (SQLite)~~ 已刪除（2026-06-14，`wrangler d1 delete stock-analytics`，資料不可逆清除）。
+  - 原 UUID `f50bffcf-bf70-45ce-a2d5-5c5b0448ebe1` / Name `stock-analytics` / APAC / CF Account `f9916b95...`
+  - migrations SQL 仍在 `apps/worker/migrations/`，要重建可 `wrangler d1 create` 後重套。
 - **Queues**: scraper-queue, analysis-queue, llm-queue (待 Task 5+ 建立)
 - **Scheduled tasks**: ~~Workers Cron Triggers~~ 已隨 prod Worker 下架（2026-06-14）。`scheduled()` handler code 仍在 `src/index.ts`，但無 `wrangler.toml` triggers，不再執行。
 - **Deploy**: 已下架（2026-06-14）。prod Worker `stock-analytics` 已 `wrangler delete`，repo 移除 `wrangler.toml` + deploy/remote-migrate scripts。專案歸檔，不再部署。
