@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import wranglerToml from '../../wrangler.toml?raw';
 import indexTs from '../../src/index.ts?raw';
 
 describe('slice 4 cron wiring', () => {
-  it('registers the 50 5 * * 1-5 trigger in wrangler.toml', () => {
-    expect(wranglerToml).toContain('"50 5 * * 1-5"');
-  });
-
-  it('dispatches the trigger to runFundamentalsRefresh in scheduled()', () => {
+  it('keeps the archived scheduled() guard wired to runFundamentalsRefresh', () => {
     expect(indexTs).toContain(
       "import { runFundamentalsRefresh } from './crons/fundamentals-refresh'",
     );

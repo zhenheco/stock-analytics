@@ -8,6 +8,7 @@
 - **Queues**: scraper-queue, analysis-queue, llm-queue (待 Task 5+ 建立)
 - **Scheduled tasks**: ~~Workers Cron Triggers~~ 已隨 prod Worker 下架（2026-06-14）。`scheduled()` handler code 仍在 `src/index.ts`，但無 `wrangler.toml` triggers，不再執行。
 - **Deploy**: 已下架（2026-06-14）。prod Worker `stock-analytics` 已 `wrangler delete`，repo 移除 `wrangler.toml` + deploy/remote-migrate scripts。專案歸檔，不再部署。
+- **Test runner config**: `apps/worker/wrangler.test.toml` 只供 `@cloudflare/vitest-pool-workers` 建立本地 Miniflare/D1 測試 binding，不是 production deploy config。
 - **Git email**: `acejou27@gmail.com`
 
 ## Language & Tooling
@@ -57,7 +58,8 @@ stock-analytics/
 │   │   ├── env.ts (Env interface)
 │   │   └── lib/auth.ts (HMAC-SHA256 sign/verify)
 │   ├── tests/lib/auth.test.ts (4 passing)
-│   ├── package.json, tsconfig.json  # wrangler.toml 已於 2026-06-14 移除
+│   ├── package.json, tsconfig.json  # production wrangler.toml 已於 2026-06-14 移除
+│   ├── wrangler.test.toml  # test-only Miniflare/D1 binding config
 │   └── vitest.config.ts (⚠️ 搬路徑後需改回 defineWorkersConfig)
 ├── package.json, pnpm-workspace.yaml, tsconfig.base.json
 ├── .env.example, .gitignore

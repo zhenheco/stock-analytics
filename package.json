@@ -4,6 +4,7 @@
   "private": true,
   "packageManager": "pnpm@9.12.0",
   "scripts": {
+    "check": "pnpm -r test && pnpm --filter worker typecheck",
     "dev": "pnpm --filter worker dev",
     "test": "pnpm -r test"
   }
