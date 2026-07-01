@@ -1,2 +1,14 @@
 packages:
   - 'apps/*'
+
+minimumReleaseAgeExclude:
+  - miniflare@4.20260630.0
+  - wrangler@4.106.0
+
+overrides:
+  esbuild: 0.28.1
+  postcss: 8.5.16
+  undici: 7.28.0
+  vite: 7.3.5
+  vitest: 3.2.6
+  ws: 8.21.0
