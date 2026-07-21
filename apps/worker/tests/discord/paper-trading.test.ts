@@ -5,7 +5,12 @@ import { DISCORD_REPLY_DISCLAIMER } from '../../src/discord/candidate-actions';
 import { handleInteraction } from '../../src/discord/interactions';
 import { executePaperBuy } from '../../src/lib/paper-account';
 
+const TEST_CHANNEL_ID = 'test-channel-id';
+
 function buildInteractionRequest(body: Record<string, unknown>): Request {
+  const scopedBody = body.type === 1
+    ? body
+    : { channel_id: TEST_CHANNEL_ID, ...body };
   return new Request('https://example.com/interactions', {
     method: 'POST',
     headers: {
@@ -13,7 +18,7 @@ function buildInteractionRequest(body: Record<string, unknown>): Request {
       'x-signature-ed25519': '0011',
       'x-signature-timestamp': '1714540800',
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(scopedBody),
   });
 }
 

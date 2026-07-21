@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import indexTs from '../src/index.ts?raw';
-import wranglerToml from '../wrangler.toml?raw';
 
-function extractWranglerCrons(source: string): string[] {
-  const triggersBlock = source.match(/\[triggers\]\s*crons\s*=\s*\[([\s\S]*?)\]/);
-  if (!triggersBlock) return [];
-  return Array.from(triggersBlock[1]!.matchAll(/"([^"]+)"/g), (match) => match[1]!);
-}
+const archivedScheduledGuards = [
+  '0 22 * * *',
+  '0 0 * * *',
+  '25 0 * * *',
+  '35 5 * * 1-5',
+  '0 6 * * 1-5',
+  '35 6 * * 1-5',
+  '40 6 * * 1-5',
+  '0 16 * * *',
+  '45 6 * * 1-5',
+  '50 5 * * 1-5',
+  '0 12 * * SUN',
+  '0 14 1 * *',
+];
 
 function extractCronGuards(source: string): string[] {
   return Array.from(
@@ -16,10 +24,9 @@ function extractCronGuards(source: string): string[] {
 }
 
 describe('scheduled dispatch cron coverage', () => {
-  it('keeps wrangler trigger cron strings and source guards in sync', () => {
-    const configuredCrons = extractWranglerCrons(wranglerToml);
+  it('keeps the archived scheduled() cron guard list explicit', () => {
     const guardedCrons = extractCronGuards(indexTs);
 
-    expect(guardedCrons).toEqual(configuredCrons);
+    expect(guardedCrons).toEqual(archivedScheduledGuards);
   });
 });

@@ -6,7 +6,8 @@ export default defineWorkersConfig({
     include: ['tests/**/*.test.ts'],
     poolOptions: {
       workers: {
-        wrangler: { configPath: './wrangler.toml' },
+        wrangler: { configPath: './wrangler.test.toml' },
+        remoteBindings: false,
         miniflare: {
           compatibilityFlags: ['nodejs_compat'],
           bindings: {

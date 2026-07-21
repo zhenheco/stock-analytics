@@ -42,6 +42,8 @@ interface DiscordInteraction {
   type: number;
   application_id?: string;
   token?: string;
+  channel_id?: string;
+  guild_id?: string;
   member?: {
     user?: {
       id?: string;
@@ -61,6 +63,7 @@ interface DiscordInteraction {
 interface DiscordResponseData {
   content: string;
   components?: unknown[];
+  flags?: number;
 }
 
 type CandidateComponentAction =
@@ -147,6 +150,52 @@ async function verifyDiscordSignature(
   } catch {
     return { valid: false, body };
   }
+}
+
+function splitCommaSeparatedIds(value?: string): Set<string> {
+  return new Set(
+    (value ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+  );
+}
+
+function getInteractionUserId(interaction: DiscordInteraction): string {
+  return (
+    interaction.member?.user?.id?.trim() ??
+    interaction.user?.id?.trim() ??
+    ''
+  );
+}
+
+function isDiscordInteractionInScope(interaction: DiscordInteraction, env: Env): boolean {
+  const expectedChannelId = env.DISCORD_CHANNEL_ID?.trim();
+  if (!expectedChannelId || interaction.channel_id?.trim() !== expectedChannelId) {
+    return false;
+  }
+
+  const expectedGuildId = env.DISCORD_GUILD_ID?.trim();
+  if (expectedGuildId && interaction.guild_id?.trim() !== expectedGuildId) {
+    return false;
+  }
+
+  const allowedOperatorIds = splitCommaSeparatedIds(env.DISCORD_OPERATOR_USER_IDS);
+  if (allowedOperatorIds.size > 0 && !allowedOperatorIds.has(getInteractionUserId(interaction))) {
+    return false;
+  }
+
+  return true;
+}
+
+function discordScopeDeniedResponse(): Response {
+  return Response.json({
+    type: 4,
+    data: {
+      content: withDisclaimer('此 Discord 互動未在授權範圍內，已拒絕執行。'),
+      flags: 64,
+    } satisfies DiscordResponseData,
+  });
 }
 
 function parseCandidateComponentAction(
@@ -947,6 +996,10 @@ export async function handleInteraction(
 
   if (interaction.type === 1) {
     return Response.json({ type: 1 });
+  }
+
+  if (!isDiscordInteractionInScope(interaction, env)) {
+    return discordScopeDeniedResponse();
   }
 
   if (interaction.type === 2) {

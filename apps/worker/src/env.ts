@@ -17,4 +17,6 @@ export interface Env {
   DISCORD_WEBHOOK_URL: string;
   DISCORD_PUBLIC_KEY: string;
   DISCORD_CHANNEL_ID: string;
+  DISCORD_GUILD_ID?: string;
+  DISCORD_OPERATOR_USER_IDS?: string;
 }

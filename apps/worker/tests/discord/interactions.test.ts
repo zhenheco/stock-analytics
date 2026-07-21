@@ -10,7 +10,12 @@ import {
 } from '../../src/discord/interactions';
 import { DISCORD_REPLY_DISCLAIMER } from '../../src/discord/candidate-actions';
 
+const TEST_CHANNEL_ID = 'test-channel-id';
+
 function buildInteractionRequest(body: Record<string, unknown>): Request {
+  const scopedBody = body.type === 1
+    ? body
+    : { channel_id: TEST_CHANNEL_ID, ...body };
   return new Request('https://example.com/interactions', {
     method: 'POST',
     headers: {
@@ -18,8 +23,12 @@ function buildInteractionRequest(body: Record<string, unknown>): Request {
       'x-signature-ed25519': '0011',
       'x-signature-timestamp': '1714540800',
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(scopedBody),
   });
+}
+
+function withDiscordEnv(overrides: Record<string, string>) {
+  return Object.assign(Object.create(Object.getPrototypeOf(env)), env, overrides) as typeof env;
 }
 
 function buildExecutionContext() {
@@ -93,6 +102,136 @@ describe('discord candidate interactions', () => {
     vi.spyOn(crypto.subtle, 'importKey').mockResolvedValue({} as CryptoKey);
     vi.spyOn(crypto.subtle, 'verify').mockResolvedValue(true);
     vi.spyOn(onboarding, 'runOnboardingAnalysis').mockResolvedValue();
+  });
+
+  it('responds to Discord ping without requiring channel scope', async () => {
+    const { ctx } = buildExecutionContext();
+
+    const response = await handleInteraction(
+      buildInteractionRequest({ type: 1 }),
+      env,
+      ctx,
+    );
+
+    expect(await response.json()).toEqual({ type: 1 });
+  });
+
+  it('rejects slash commands from the wrong Discord channel before mutating watchlist state', async () => {
+    const { ctx } = buildExecutionContext();
+
+    const response = await handleInteraction(
+      buildInteractionRequest({
+        type: 2,
+        channel_id: 'wrong-channel',
+        member: { user: { id: 'discord-user-1' } },
+        data: {
+          name: 'track',
+          options: [{ name: 'stock', value: '2330' }],
+        },
+      }),
+      env,
+      ctx,
+    );
+
+    const body = await response.json() as { type: number; data: { content: string } };
+    expect(body.type).toBe(4);
+    expect(body.data.content).toContain('未在授權範圍');
+    expect(onboarding.runOnboardingAnalysis).not.toHaveBeenCalled();
+
+    const watchlistRow = await env.DB
+      .prepare(`SELECT symbol FROM watchlist WHERE symbol = '2330'`)
+      .first<{ symbol: string }>();
+    expect(watchlistRow).toBeNull();
+  });
+
+  it('rejects component clicks with missing Discord channel before consuming actions', async () => {
+    const { pending, ctx } = buildExecutionContext();
+    const candidateRow = await env.DB
+      .prepare(`SELECT id FROM candidates WHERE symbol = '2330'`)
+      .first<{ id: number }>();
+    const customId = `cand_add_${candidateRow!.id}_2330`;
+
+    const response = await handleInteraction(
+      buildInteractionRequest({
+        type: 3,
+        channel_id: undefined,
+        application_id: 'app-missing-channel',
+        token: 'token-missing-channel',
+        member: { user: { id: 'discord-user-1' } },
+        data: { custom_id: customId },
+      }),
+      env,
+      ctx,
+    );
+
+    const body = await response.json() as { type: number; data: { content: string } };
+    expect(body.type).toBe(4);
+    expect(body.data.content).toContain('未在授權範圍');
+    await Promise.allSettled(pending);
+
+    const pendingAction = await env.DB
+      .prepare(`SELECT id FROM pending_actions WHERE custom_id = ?`)
+      .bind(customId)
+      .first<{ id: number }>();
+    expect(pendingAction).toBeNull();
+
+    const candidate = await env.DB
+      .prepare(`SELECT status FROM candidates WHERE symbol = '2330'`)
+      .first<{ status: string }>();
+    expect(candidate?.status).toBe('pending');
+  });
+
+  it('rejects interactions from the wrong guild when a guild scope is configured', async () => {
+    const { ctx } = buildExecutionContext();
+
+    const response = await handleInteraction(
+      buildInteractionRequest({
+        type: 2,
+        guild_id: 'wrong-guild',
+        member: { user: { id: 'discord-user-1' } },
+        data: {
+          name: 'track',
+          options: [{ name: 'stock', value: '2330' }],
+        },
+      }),
+      withDiscordEnv({ DISCORD_GUILD_ID: 'allowed-guild' }),
+      ctx,
+    );
+
+    const body = await response.json() as { type: number; data: { content: string } };
+    expect(body.type).toBe(4);
+    expect(body.data.content).toContain('未在授權範圍');
+
+    const watchlistRow = await env.DB
+      .prepare(`SELECT symbol FROM watchlist WHERE symbol = '2330'`)
+      .first<{ symbol: string }>();
+    expect(watchlistRow).toBeNull();
+  });
+
+  it('rejects interactions from non-operator users when an operator allowlist is configured', async () => {
+    const { ctx } = buildExecutionContext();
+
+    const response = await handleInteraction(
+      buildInteractionRequest({
+        type: 2,
+        member: { user: { id: 'intruder-user' } },
+        data: {
+          name: 'track',
+          options: [{ name: 'stock', value: '2330' }],
+        },
+      }),
+      withDiscordEnv({ DISCORD_OPERATOR_USER_IDS: 'allowed-user' }),
+      ctx,
+    );
+
+    const body = await response.json() as { type: number; data: { content: string } };
+    expect(body.type).toBe(4);
+    expect(body.data.content).toContain('未在授權範圍');
+
+    const watchlistRow = await env.DB
+      .prepare(`SELECT symbol FROM watchlist WHERE symbol = '2330'`)
+      .first<{ symbol: string }>();
+    expect(watchlistRow).toBeNull();
   });
 
   it('returns deferred ACK and executes cand_add with replay guard + followup edit', async () => {
