@@ -265,13 +265,13 @@ export async function runLlmPipeline(
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
   const mentions24h = await env.DB.prepare(
-    `SELECT COUNT(*) as cnt FROM raw_posts WHERE mentioned_symbols LIKE ? AND scraped_at > ?`,
+    `SELECT COUNT(*) as cnt FROM raw_posts WHERE mentioned_symbols LIKE ? AND datetime(scraped_at) > datetime(?)`,
   )
     .bind(`%"${symbol}"%`, twentyFourHoursAgo)
     .first<PostCountRow>();
 
   const mentions7d = await env.DB.prepare(
-    `SELECT COUNT(*) as cnt FROM raw_posts WHERE mentioned_symbols LIKE ? AND scraped_at > ?`,
+    `SELECT COUNT(*) as cnt FROM raw_posts WHERE mentioned_symbols LIKE ? AND datetime(scraped_at) > datetime(?)`,
   )
     .bind(`%"${symbol}"%`, sevenDaysAgo)
     .first<PostCountRow>();
@@ -324,13 +324,13 @@ export async function runLlmPipeline(
   const evidenceWindow = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
   const evidencePosts = await env.DB.prepare(
-    `SELECT source, url FROM raw_posts WHERE mentioned_symbols LIKE ? AND scraped_at > ? ORDER BY scraped_at DESC LIMIT 5`,
+    `SELECT source, url FROM raw_posts WHERE mentioned_symbols LIKE ? AND datetime(scraped_at) > datetime(?) ORDER BY scraped_at DESC LIMIT 5`,
   )
     .bind(`%"${symbol}"%`, evidenceWindow)
     .all<{ source: string; url: string }>();
 
   const evidenceNews = await env.DB.prepare(
-    `SELECT source, url FROM raw_news WHERE related_tw_symbols LIKE ? AND scraped_at > ? ORDER BY scraped_at DESC LIMIT 5`,
+    `SELECT source, url FROM raw_news WHERE related_tw_symbols LIKE ? AND datetime(scraped_at) > datetime(?) ORDER BY scraped_at DESC LIMIT 5`,
   )
     .bind(`%"${symbol}"%`, evidenceWindow)
     .all<{ source: string; url: string }>();

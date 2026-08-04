@@ -36,7 +36,7 @@ export async function computeLlmScores(
       `SELECT id, importance, title, summary
          FROM event_clusters
         WHERE summarized_at IS NOT NULL
-          AND last_seen_at >= ?`,
+          AND datetime(last_seen_at) >= datetime(?)`,
     )
     .bind(sinceIso)
     .all<ClusterSummaryRow>();

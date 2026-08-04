@@ -29,7 +29,7 @@ export async function persistClusters(
         `SELECT id
            FROM event_clusters
           WHERE cluster_key = ?
-            AND last_seen_at >= ?
+            AND datetime(last_seen_at) >= datetime(?)
           ORDER BY last_seen_at DESC
           LIMIT 1`,
       )

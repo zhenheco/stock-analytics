@@ -223,7 +223,7 @@ export async function publishRecommendations(
             evidence_posts, triggered_signals,
             thesis, catalysts, invalidation_conditions
      FROM recommendations
-     WHERE session = ? AND created_at > ? AND discord_message_id IS NULL
+     WHERE session = ? AND datetime(created_at) > datetime(?) AND discord_message_id IS NULL
      ORDER BY star_rating DESC`,
   )
     .bind(session, today)

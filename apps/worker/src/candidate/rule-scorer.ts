@@ -34,7 +34,7 @@ export async function computeRuleScores(
         WHERE summarized_at IS NOT NULL
           AND affected_factors IS NOT NULL
           AND affected_factors != '[]'
-          AND last_seen_at >= ?
+          AND datetime(last_seen_at) >= datetime(?)
         ORDER BY importance DESC`,
     )
     .bind(sinceIso)

@@ -52,13 +52,13 @@ export async function computeStatScores(
          FROM raw_news
         WHERE resolved_at IS NOT NULL
           AND resolved_symbols != '[]'
-          AND COALESCE(published_at, scraped_at) >= ?
+          AND datetime(COALESCE(published_at, scraped_at)) >= datetime(?)
        UNION ALL
        SELECT resolved_symbols
          FROM raw_posts
         WHERE resolved_at IS NOT NULL
           AND resolved_symbols != '[]'
-          AND COALESCE(posted_at, scraped_at) >= ?`,
+          AND datetime(COALESCE(posted_at, scraped_at)) >= datetime(?)`,
     )
     .bind(since7d, since7d)
     .all<ResolvedRow>();
@@ -69,13 +69,13 @@ export async function computeStatScores(
          FROM raw_news
         WHERE resolved_at IS NOT NULL
           AND resolved_symbols != '[]'
-          AND COALESCE(published_at, scraped_at) >= ?
+          AND datetime(COALESCE(published_at, scraped_at)) >= datetime(?)
        UNION ALL
        SELECT resolved_symbols
          FROM raw_posts
         WHERE resolved_at IS NOT NULL
           AND resolved_symbols != '[]'
-          AND COALESCE(posted_at, scraped_at) >= ?`,
+          AND datetime(COALESCE(posted_at, scraped_at)) >= datetime(?)`,
     )
     .bind(since30d, since30d)
     .all<ResolvedRow>();

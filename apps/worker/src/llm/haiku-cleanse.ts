@@ -51,7 +51,7 @@ export async function runHaikuCleanse(
 
   const postsResult = await env.DB.prepare(
     `SELECT title, content FROM raw_posts
-     WHERE mentioned_symbols LIKE ? AND scraped_at > ?
+     WHERE mentioned_symbols LIKE ? AND datetime(scraped_at) > datetime(?)
      ORDER BY scraped_at DESC LIMIT 30`,
   )
     .bind(`%"${symbol}"%`, twentyFourHoursAgo)
@@ -59,7 +59,7 @@ export async function runHaikuCleanse(
 
   const newsResult = await env.DB.prepare(
     `SELECT title, summary FROM raw_news
-     WHERE related_tw_symbols LIKE ? AND scraped_at > ?
+     WHERE related_tw_symbols LIKE ? AND datetime(scraped_at) > datetime(?)
      ORDER BY scraped_at DESC LIMIT 15`,
   )
     .bind(`%"${symbol}"%`, twentyFourHoursAgo)

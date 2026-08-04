@@ -40,7 +40,7 @@ async function loadRecentResolved(
             resolved_symbols
        FROM raw_news rn
       WHERE rn.resolved_at IS NOT NULL
-        AND COALESCE(published_at, scraped_at) >= ?
+        AND datetime(COALESCE(published_at, scraped_at)) >= datetime(?)
         AND NOT EXISTS (
           SELECT 1
             FROM event_cluster_members m
@@ -53,7 +53,7 @@ async function loadRecentResolved(
             resolved_symbols
        FROM raw_posts rp
       WHERE rp.resolved_at IS NOT NULL
-        AND COALESCE(posted_at, scraped_at) >= ?
+        AND datetime(COALESCE(posted_at, scraped_at)) >= datetime(?)
         AND NOT EXISTS (
           SELECT 1
             FROM event_cluster_members m
